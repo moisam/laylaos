@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2021, 2022, 2023 (c)
+ *    Copyright 2021, 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: elf-bits.c
  *    This file is part of LaylaOS.
@@ -53,6 +53,7 @@
 
 
 #define PRINTERR(s, a)          if(print_err) printf(s, a);
+#define PRINTERR3(s, a, b, c)   if(print_err) printf(s, a, b, c);
 
 
 /*
@@ -76,13 +77,15 @@ int check_elf_hdr(char *caller, elf_ehdr *hdr, int print_err)
 
     if(hdr->e_ident[EI_CLASS] != ELFCLASS64)
     {
-        PRINTERR("%s: unsupported ELF file class\n", caller);
+        PRINTERR3("%s: unsupported ELF file class (%x, expected %x)\n",
+                    caller, hdr->e_ident[EI_CLASS], ELFCLASS64);
         return 0;
     }
     
     if(hdr->e_machine != EM_X86_64)
     {
-        PRINTERR("%s: unsupported ELF file target\n", caller);
+        PRINTERR3("%s: unsupported ELF file target (%x, expected %x)\n", 
+                    caller, hdr->e_machine, EM_X86_64);
         return 0;
     }
 
@@ -90,13 +93,15 @@ int check_elf_hdr(char *caller, elf_ehdr *hdr, int print_err)
 
     if(hdr->e_ident[EI_CLASS] != ELFCLASS32)
     {
-        PRINTERR("%s: unsupported ELF file class\n", caller);
+        PRINTERR3("%s: unsupported ELF file class (%x, expected %x)\n",
+                    caller, hdr->e_ident[EI_CLASS], ELFCLASS32);
         return 0;
     }
     
     if(hdr->e_machine != EM_386)
     {
-        PRINTERR("%s: unsupported ELF file target\n", caller);
+        PRINTERR3("%s: unsupported ELF file target (%x, expected %x)\n", 
+                    caller, hdr->e_machine, EM_386);
         return 0;
     }
 
@@ -104,13 +109,15 @@ int check_elf_hdr(char *caller, elf_ehdr *hdr, int print_err)
     
     if(hdr->e_ident[EI_DATA] != ELFDATA2LSB)
     {
-        PRINTERR("%s: unsupported ELF file byte order\n", caller);
+        PRINTERR3("%s: unsupported ELF file byte order (%x, expected %x)\n", 
+                    caller, hdr->e_ident[EI_DATA], ELFDATA2LSB);
         return 0;
     }
     
     if(hdr->e_ident[EI_VERSION] != EV_CURRENT)
     {
-        PRINTERR("%s: unsupported ELF file version\n", caller);
+        PRINTERR3("%s: unsupported ELF file version (%x, expected %x)\n", 
+                    caller, hdr->e_ident[EI_VERSION], EV_CURRENT);
         return 0;
     }
 
