@@ -6,7 +6,7 @@
 
 DOWNLOAD_NAME="file"
 DOWNLOAD_VERSION="5.41"
-DOWNLOAD_URL="http://ftp.astron.com/pub/file/"
+DOWNLOAD_URL="https://astron.com/pub/file/"
 DOWNLOAD_PREFIX="file-"
 DOWNLOAD_SUFFIX=".tar.gz"
 DOWNLOAD_FILE="${DOWNLOAD_PREFIX}${DOWNLOAD_VERSION}${DOWNLOAD_SUFFIX}"
