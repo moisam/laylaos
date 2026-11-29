@@ -39,9 +39,9 @@
 #include <kernel/asm.h>
 #include <kernel/syscall.h>
 #include <kernel/ata.h>
-//#include <kernel/bio.h>
 #include <kernel/pic.h>
 #include <kernel/io.h>
+#include <kernel/tty.h>
 
 #define NR_REQUESTS         64
 
@@ -51,10 +51,9 @@ struct ata_request_t
     struct ata_dev_s *dev;
     size_t lba;
     int numsects;
-    unsigned char irq, active;
+    volatile unsigned char irq, active;
     virtual_addr buf;
     volatile struct ata_request_t *next;
-    //int wait_channel;
     long res;
     long (*func)(struct ata_dev_s *, virtual_addr);
                                       /**< if this request is being served by 
@@ -65,12 +64,6 @@ struct ata_request_t
 volatile struct ata_request_t requests[NR_REQUESTS];
 volatile struct ata_request_t *cur_request = NULL;
 volatile struct kernel_mutex_t request_lock;
-
-#if 0
-volatile int serving = 0;
-int request_wait_channel;
-volatile struct task_t *disk_task = NULL;
-#endif
 
 static void ata_do_request(void);
 
@@ -96,14 +89,7 @@ long ata_add_req(struct ata_dev_s *dev,
                  virtual_addr buf, int write,
                  long (*func)(struct ata_dev_s *, virtual_addr))
 {
-    /*
-    volatile int tries = 0;
-    volatile struct ata_request_t *tmp, *req, *lreq = &requests[NR_REQUESTS];
-
-    init_bufs();
-    */
-    
-    if(!dev || !numsects /* || !buf */)
+    if(!dev || !numsects)
     {
         return -EINVAL;
     }
@@ -144,206 +130,7 @@ long ata_add_req(struct ata_dev_s *dev,
     this_core->iowait += (ticks - oticks);
 
     return res ? -EIO : (long)(numsects * dev->bytes_per_sector);
-
-
-#if 0
-
-    elevated_priority_lock(&request_lock);
-
-loop:
-
-    for(req = requests; req < lreq; req++)
-    {
-        if(req->dev == NULL && req->active == 0)
-        {
-            req->dev = dev;
-            break;
-        }
-    }
-
-    elevated_priority_unlock(&request_lock);
-    
-    if(req == lreq)
-    {
-        if(++tries > 500)
-        {
-            kpanic("ata: waiting too long for request slot\n");
-        }
-
-        /*
-        //block_task(&request_wait_channel, 0);
-        block_task2(&request_wait_channel, 200);
-        */
-        set_task_waitchan(this_core->cur_task, &request_wait_channel);
-        set_task_state(this_core->cur_task, TASK_SLEEPING);
-        scheduler();
-
-        elevated_priority_relock(&request_lock);
-        goto loop;
-    }
-
-    __atomic_store_n(&req->active, 1, __ATOMIC_SEQ_CST);
-    //req->active = 1;
-    req->buf = buf;
-    req->lba = lba;
-    req->numsects = numsects;
-    req->next = NULL;
-    req->irq = 0;
-    req->res = 0;
-    req->write = write;
-    req->err = 0;
-    req->func = func;
-    
-    //uintptr_t s = int_off();
-    elevated_priority_relock(&request_lock);
-    
-    if(cur_request == NULL)
-    {
-        cur_request = req;
-    }
-    else if(cur_request->next == NULL)
-    {
-        cur_request->next = req;
-    }
-    else
-    {
-        for(tmp = cur_request->next; tmp->next; tmp = tmp->next)
-        {
-            if(tmp->lba <= req->lba)
-            {
-                break;
-            }
-        }
-        
-        req->next = tmp->next;
-        tmp->next = req;
-    }
-
-    //int_on(s);
-    elevated_priority_unlock(&request_lock);
-    
-    if(!serving)
-    {
-        //serving = 1;
-        __atomic_store_n(&serving, 1, __ATOMIC_SEQ_CST);
-        unblock_task(disk_task);
-    }
-    
-    // The disk daemon might have run before us, as it has lower priority than
-    // user tasks. Sleep for some time and then wake up and check if the
-    // I/O operation was performed.
-
-    //volatile unsigned char active = req->active;
-    int res;
-    tries = 0;
-
-    while(__atomic_load_n(&req->active, __ATOMIC_SEQ_CST))
-    //while(active)
-    {
-        /*
-        if(++tries > 500000)
-        {
-            kpanic("ata: waiting too long for request result\n");
-        }
-        */
-
-        /****
-        //scheduler();
-        block_task2(&request_wait_channel, 2);
-        //block_task(&request_wait_channel, 1);
-        //__asm__ __volatile__("pause":::"memory");
-        ****/
-
-        /*
-        set_task_waitchan(this_core->cur_task, &request_wait_channel);
-        set_task_state(this_core->cur_task, TASK_SLEEPING);
-
-        if(!__atomic_load_n(&req->active, __ATOMIC_SEQ_CST))
-        {
-            set_task_state(this_core->cur_task, TASK_RUNNING);
-            printk("nosleep ");
-            break;
-        }
-        */
-
-        scheduler();
-
-        /*
-        if(processor_count <= 1)
-        {
-            set_task_waitchan(this_core->cur_task, &request_wait_channel);
-            set_task_state(this_core->cur_task, TASK_SLEEPING);
-            scheduler();
-        }
-        else
-        {
-            set_task_waitchan(this_core->cur_task, &request_wait_channel);
-            set_task_waking_signal(this_core->cur_task, 0);
-            __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
-            block_task_timeout(this_core->cur_task, 2);
-        }
-        */
-
-        /****
-        set_task_waitchan(this_core->cur_task, &request_wait_channel);
-        prep_wait(2);
-
-        if(!__atomic_load_n(&req->active, __ATOMIC_SEQ_CST))
-        {
-            end_wait();
-            break;
-        }
-
-        set_task_state(this_core->cur_task, TASK_SLEEPING);
-        scheduler();
-        end_wait();
-        ****/
-
-        //active = req->active;
-    }
-    
-    res = req->res;
-    req->dev = NULL;
-    req->numsects = 0;
-    
-    return res ? -EIO : (long)(numsects * dev->bytes_per_sector);
-
-#endif
-
 }
-
-
-#if 0
-
-/*
- * Kernel disk task function.
- */
-void disk_task_func(void *arg)
-{
-    UNUSED(arg);
-    
-    init_bufs();
-
-    while(1)
-    {
-        while(!__atomic_load_n(&serving, __ATOMIC_SEQ_CST))
-        //while(!serving)
-        {
-            /*
-            //block_task2(&disk_task, 100);
-            block_task(&disk_task, 0);
-            */
-            set_task_waitchan(this_core->cur_task, &disk_task);
-            //block_task_timeout(this_core->cur_task, PIT_FREQUENCY);
-            set_task_state(this_core->cur_task, TASK_SLEEPING);
-            scheduler();
-        }
-
-        ata_do_request();
-    }
-}
-
-#endif
 
 
 static void ata_do_request(void)
@@ -352,10 +139,6 @@ static void ata_do_request(void)
     
     if(cur_request == NULL)
     {
-#if 0
-        __atomic_store_n(&serving, 0, __ATOMIC_SEQ_CST);
-        //serving = 0;
-#endif
         return;
     }
     
@@ -381,21 +164,10 @@ static void ata_do_request(void)
                                                  cur_request->buf);
         }
     }
-
-    /*
-    volatile struct ata_request_t *tmp = cur_request;
-    elevated_priority_lock(&request_lock);
-    cur_request = cur_request->next;
-    elevated_priority_unlock(&request_lock);
-
-    //tmp->active = 0;
-    __atomic_store_n(&tmp->active, 0, __ATOMIC_SEQ_CST);
-
-    //unblock_tasks((void *)&tmp->wait_channel);
-    unblock_tasks(&request_wait_channel);
-    */
 }
 
+
+volatile int irq15_counter = 0;
 
 /*
  * Wait for a disk IRQ.
@@ -445,12 +217,25 @@ int ide_wait_irq(void)
     
     if(cur_request->irq == 0)
     {
+        extern uint64_t ioapic_get_redirect_ent(int index, uint8_t irq);
+        extern int ioapic_count;
+        uint64_t pin15 = (ioapic_count > 0) ? ioapic_get_redirect_ent(0, 15) : 0;
+
         volatile uint8_t status = inb(cur_request->dev->bmide +
                                       ATA_BUS_MASTER_REG_STATUS);
         uint8_t missed_irq = (status & ATA_IRQ_PENDING);
 
-        printk("!!! status = 0x%x, missed_irq %d, IRQ %d\n", status, missed_irq, cur_request->dev->irq);
-        __asm__ __volatile__("xchg %%bx, %%bx"::);
+        switch_tty(1);
+        printk("!!! cpu[%d] status=0x%x missed_irq=%d IRQ=%d base=0x%x ctrl=0x%x bmide=0x%x type=%d dma=%d\n",
+               this_core->cpuid, status, missed_irq, cur_request->dev->irq,
+               cur_request->dev->base, cur_request->dev->ctrl, cur_request->dev->bmide,
+               cur_request->dev->type, cur_request->dev->uses_dma);
+        printk("!!! dev_st=0x%x dev_err=0x%x ioapic0_pin15=0x%016llx\n",
+               inb(cur_request->dev->base + ATA_REG_STATUS),
+               inb(cur_request->dev->base + ATA_REG_ERR),
+               (unsigned long long)pin15);
+        printk("!!! irq15_counter=%d\n", irq15_counter);
+        kpanic("****\n");
 
         status = (ATA_DMA_ERROR | ATA_IRQ_PENDING);
         outb(cur_request->dev->bmide + ATA_BUS_MASTER_REG_STATUS, status);
@@ -478,11 +263,14 @@ int ide_irq_callback(struct regs *r, void *arg)
 {
     UNUSED(arg);
     volatile uint8_t int_no = (r->int_no & 0xFF);
-    
+
+    if(int_no == 15) irq15_counter++;
+
     if(!cur_request)
     {
-        printk("Unexpected IRQ %d\n", int_no - 32);
-        __asm__ __volatile__("xchg %%bx, %%bx"::);
+        switch_tty(1);
+        printk("cpu[%d] Unexpected IRQ %d\n", this_core->cpuid, int_no - 32);
+        kpanic("****\n");
         return 0;
     }
     
@@ -490,20 +278,19 @@ int ide_irq_callback(struct regs *r, void *arg)
     volatile uint8_t status = inb(cur_request->dev->bmide +
                                   ATA_BUS_MASTER_REG_STATUS);
     int_no = cur_request->dev->irq;
-    
-    if(!(status & ATA_IRQ_PENDING))
-    {
-        //printk("IRQ %d not from this device\n", int_no - 32);
-        //__asm__ __volatile__("xchg %%bx, %%bx"::);
-        // IRQ not coming from this device
-        return 0;
-    }
 
-    KDEBUG("IRQ %d, status 0x%x\n", int_no, status);
-    
-    // reset the Start/Stop bit if using DMA
-    if(cur_request->dev->uses_dma)
+    // reset the Start/Stop bit if using DMA and not PATAPI drive
+    if(cur_request->dev->uses_dma && !(cur_request->dev->type & 1))
     {
+        if(!(status & ATA_IRQ_PENDING))
+        {
+            switch_tty(1);
+            printk("cpu[%d] IRQ %d not from this device\n", this_core->cpuid, int_no - 32);
+            kpanic("****\n");
+            // IRQ not coming from this device
+            return 0;
+        }
+    
         uint8_t cmd = inb(cur_request->dev->bmide +
                           ATA_BUS_MASTER_REG_COMMAND);
 
@@ -512,22 +299,27 @@ int ide_irq_callback(struct regs *r, void *arg)
         
         if(status & ATA_DMA_ERROR)
         {
-            //cur_request->err = -EIO;
             __atomic_store_n(&cur_request->err, -EIO, __ATOMIC_SEQ_CST);
         }
         else
         {
-            //cur_request->err = 0;
             __atomic_store_n(&cur_request->err, 0, __ATOMIC_SEQ_CST);
         }
 
-        // clear the ERR flags
-        status |= ATA_DMA_ERROR;
+        // clear the ERR and IRQ flags
+        status |= (ATA_DMA_ERROR | ATA_IRQ_PENDING);
+        outb(cur_request->dev->bmide + ATA_BUS_MASTER_REG_STATUS, status);
     }
-
-    // clear the IRQ flag
-    ////status |= ATA_REQ_PENDING;
-    outb(cur_request->dev->bmide + ATA_BUS_MASTER_REG_STATUS, status);
+    else
+    {
+        // PIO / ATAPI commands may not set ATA_IRQ_PENDING on bmide;
+        // acknowledge via the device status register
+        if(status & ATA_IRQ_PENDING)
+        {
+            outb(cur_request->dev->bmide + ATA_BUS_MASTER_REG_STATUS,
+                 status | ATA_IRQ_PENDING);
+        }
+    }
 
     // delay for 400 nanoseconds
     ata_delay(cur_request->dev->ctrl + ATA_REG_ALT_STATUS);

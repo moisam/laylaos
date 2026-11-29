@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 /*

@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG
@@ -85,7 +86,7 @@ static unsigned int ehci_get_next_addr(void *__ehci)
     struct ehci_dev_t *ehci = __ehci;
     volatile unsigned int i, j;
 
-    for(i = 0; i < (MAX_DEV_PER_HC / sizeof(uint32_t)); i++)
+    for(i = 0; i < (MAX_DEV_PER_HC / 32); i++)
     {
         for(j = 0; j < 32; j++)
         {
@@ -117,7 +118,7 @@ static void ehci_free_addr(void *__ehci, unsigned int i)
 static void init_qhpool(struct ehci_dev_t *ehci)
 {
     volatile size_t i;
-    volatile struct ehci_qh_t *qh = (struct ehci_qh_t *)ehci->qhpool;
+    volatile struct ehci_qh_t *qh = (volatile struct ehci_qh_t *)ehci->qhpool;
     uintptr_t qhphys = (uintptr_t)ehci->qhpool_phys;
 
     A_memset((void *)ehci->qhpool, 0, PAGE_SIZE);
@@ -172,7 +173,7 @@ static void free_td(struct ehci_dev_t *ehci, uintptr_t td)
 }
 
 
-static struct ehci_td_t *alloc_td(struct ehci_dev_t *ehci, uintptr_t *tdphys)
+static volatile struct ehci_td_t *alloc_td(struct ehci_dev_t *ehci, uintptr_t *tdphys)
 {
     volatile size_t i;
 
@@ -183,7 +184,7 @@ static struct ehci_td_t *alloc_td(struct ehci_dev_t *ehci, uintptr_t *tdphys)
         if(__sync_bool_compare_and_swap(&ehci->td_used[i], 0, 1))
         {
             *tdphys = ehci->tdpool_phys + (i * sizeof(struct ehci_td_t));
-            return (struct ehci_td_t *)(ehci->tdpool + (i * sizeof(struct ehci_td_t)));
+            return (volatile struct ehci_td_t *)(ehci->tdpool + (i * sizeof(struct ehci_td_t)));
         }
     }
 
@@ -239,11 +240,11 @@ STATIC_INLINE void enable_async_sched(volatile struct ehci_dev_t *ehci)
     dword |= ECHI_USBCMD_ASYNCEN;
     pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
 
-    timeout = 20;
+    timeout = 50;
 
     while(!(pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS) & ECHI_USBSTS_ASYNCSTS) && timeout--)
     {
-        tick_delay(2);
+        tick_delay(1);
     }
 
     if(timeout <= 0)
@@ -254,6 +255,7 @@ STATIC_INLINE void enable_async_sched(volatile struct ehci_dev_t *ehci)
 }
 
 
+/*
 STATIC_INLINE void disable_async_sched(volatile struct ehci_dev_t *ehci)
 {
     volatile uint32_t dword;
@@ -278,6 +280,7 @@ STATIC_INLINE void disable_async_sched(volatile struct ehci_dev_t *ehci)
                 "ehci", pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS));
     }
 }
+*/
 
 
 STATIC_INLINE void enable_periodic_sched(volatile struct ehci_dev_t *ehci)
@@ -291,11 +294,11 @@ STATIC_INLINE void enable_periodic_sched(volatile struct ehci_dev_t *ehci)
     dword |= ECHI_USBCMD_PERIODICEN;
     pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
 
-    timeout = 20;
+    timeout = 50;
 
     while(!(pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS) & ECHI_USBSTS_PERIODSTS) && timeout--)
     {
-        tick_delay(2);
+        tick_delay(1);
     }
 
     if(timeout <= 0)
@@ -509,6 +512,7 @@ static int ehci_enable_ports(volatile struct ehci_dev_t *ehci)
     }
 
     ehci->flags |= EHCI_FLAG_PORTENABLED;
+    printk("%s: finished enabling ports\n", "ehci");
 
     return 0;
 }
@@ -539,6 +543,7 @@ static void link_async_qh(struct usb_transfer_t *transfer)
     prev = ehci->async_qh;
     __atomic_store_n(&qh->next, prev->next, __ATOMIC_SEQ_CST);
     __atomic_store_n(&qh->nextvirt, prev->nextvirt, __ATOMIC_SEQ_CST);
+    __asm__ __volatile__("mfence":::"memory");
     __atomic_store_n(&prev->next, qh->self_phys | (1 << 1), __ATOMIC_SEQ_CST);
     __atomic_store_n(&prev->nextvirt, qh, __ATOMIC_SEQ_CST);
 
@@ -583,28 +588,42 @@ static void unlink_async_qh(struct usb_transfer_t *transfer)
     // USBSTS register is set.
     // See EHCI specification section 4.8.2 Removing Queue Heads from Asynchronous Schedule
 
-    dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBCMD);
-    dword |= ECHI_USBCMD_ASYNCDOORBELL;
-    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
+    // clear any stale Async Advance interrupt bit before ringing the doorbell
+    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, ECHI_USBSTS_ASYNCINT);
 
-    timeout = 50;
-    dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS);
-
-    while(!(dword & ECHI_USBSTS_ASYNCINT) && timeout--)
+    // only wait for doorbell if the async schedule is running
+    if(pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS) & ECHI_USBSTS_ASYNCSTS)
     {
-        tick_delay(1);
-        dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS);
-    }
+        dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBCMD);
+        dword |= ECHI_USBCMD_ASYNCDOORBELL;
+        pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
 
-    //printk("unlink_async_qh: status %x, qh %lx\n", dword, qh);
-    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, dword | ECHI_USBSTS_ASYNCINT);
+        // wait up to ~10ms (80 microframes) for the next microframe boundary
+        timeout = 10000;
+
+        while(timeout--)
+        {
+            dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS);
+
+            if(dword & ECHI_USBSTS_ASYNCINT)
+            {
+                break;
+            }
+
+            __asm__ __volatile__("pause":::"memory");
+        }
+
+        // clear ONLY the Async Advance interrupt bit (R/WC)
+        pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, ECHI_USBSTS_ASYNCINT);
+
+        if(timeout <= 0)
+        {
+            printk("%s: timeout waiting for async advance doorbell (status 0x%x)\n", 
+                   "ehci", pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS));
+        }
+    }
 
     kernel_mutex_unlock(&ehci->qh_lock);
-
-    if(timeout <= 0)
-    {
-        printk("%s: timeout waiting for async advance doorbell\n", "ehci");
-    }
 
     //printk("unlink_async_qh: status %x\n", pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS));
 }
@@ -613,7 +632,7 @@ static void unlink_async_qh(struct usb_transfer_t *transfer)
 static void ehci_delete_transfer(struct usb_transfer_t *transfer)
 {
     struct ehci_dev_t *ehci = (struct ehci_dev_t *)transfer->dev->priv;
-    struct ehci_qh_t *qh = transfer->data;
+    volatile struct ehci_qh_t *qh = transfer->data;
     volatile int i;
     uint32_t dword;
 
@@ -664,34 +683,34 @@ static void __wait_transfer(struct usb_transfer_t *transfer, volatile int timeou
 
     while(timeout--)
     {
-        struct ehci_transaction_t *ehcitrans = usbtrans->data;
-        struct ehci_td_t *td = ehcitrans->tdvirt;
-
-        //printk("__wait_transfer: to %d, st 0x%x, buf0 0x%lx\n", timeout, td->token.bits.status, td->buf0);
-
-        // while not active
-        while(!(td->token.bits.status & (1 << 7)))
+        while(usbtrans != NULL)
         {
-            if((usbtrans = usbtrans->next) == NULL)
+            volatile struct ehci_transaction_t *ehcitrans = usbtrans->data;
+            volatile struct ehci_td_t *td = ehcitrans->tdvirt;
+            uint8_t status = td->token.bits.status;
+
+            // Still active?
+            if(status & (1 << 7))
             {
                 break;
             }
 
-            ehcitrans = usbtrans->data;
-            td = ehcitrans->tdvirt;
+            // If Halted (1 << 6) or any error bit is set, the QH stopped advancing.
+            // Abort immediately so we don't hang waiting on subsequent TDs
+            if(status & 0x78)
+            {
+                return;
+            }
+
+            usbtrans = usbtrans->next;
         }
 
         if(usbtrans == NULL)
         {
-            break;
+            return;
         }
 
-        __asm__ __volatile__("pause":::);
-        /*
-        set_task_waking_signal(this_core->cur_task, 0);
-        __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
-        block_task_timeout(this_core->cur_task, 1);
-        */
+        __asm__ __volatile__("pause":::"memory");
     }
 
     if(timeout <= 0)
@@ -728,7 +747,7 @@ static void ehci_add_async(struct usb_transfer_t *transfer)
 static void ehci_add_periodic(struct usb_transfer_t *transfer)
 {
     struct ehci_dev_t *ehci = (struct ehci_dev_t *)transfer->dev->priv;
-    struct ehci_qh_t *qh = transfer->data;
+    volatile struct ehci_qh_t *qh = transfer->data;
     volatile uint32_t dword;
     volatile int i;
 
@@ -774,8 +793,8 @@ static void ehci_schedule_transfer(struct usb_transfer_t *transfer)
 {
     struct usb_dev_t *usb = transfer->dev;
     struct ehci_transaction_t *first = transfer->trans_head->data;
-    struct ehci_qh_t *qh = transfer->data;
-    //struct ehci_dev_t *ehci = (struct ehci_dev_t *)transfer->dev->priv;
+    volatile struct ehci_qh_t *qh = transfer->data;
+    struct ehci_dev_t *ehci = (struct ehci_dev_t *)usb->priv;
     uint8_t smask = 0;
 
     if(transfer->type == USB_TRANSFER_INTERRUPT)
@@ -787,7 +806,7 @@ static void ehci_schedule_transfer(struct usb_transfer_t *transfer)
     {
         uintptr_t qhphys = qh->self_phys;
 
-        A_memset(qh, 0, sizeof(struct ehci_qh_t));
+        A_memset((void *)qh, 0, sizeof(struct ehci_qh_t));
         qh->self_phys = qhphys;
 
         qh->next = 1 | 2;   // Terminate | QH
@@ -810,6 +829,9 @@ static void ehci_schedule_transfer(struct usb_transfer_t *transfer)
         }
     }
 
+    // clear previous transfer status bits (USBINT | USBERRINT) before starting
+    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, 0x03);
+
     if(transfer->type == USB_TRANSFER_CTRL)
     {
         ehci_add_async(transfer);
@@ -831,7 +853,7 @@ static void ehci_schedule_transfer(struct usb_transfer_t *transfer)
 }
 
 
-static inline int transaction_success(struct ehci_td_t *td)
+static inline int transaction_success(volatile struct ehci_td_t *td)
 {
     return (td->token.bits.status == 0 || td->token.bits.status == 1);
 }
@@ -839,7 +861,7 @@ static inline int transaction_success(struct ehci_td_t *td)
 
 static int ehci_poll_transfer(struct usb_transfer_t *transfer)
 {
-    struct ehci_qh_t *qh = transfer->data;
+    volatile struct ehci_qh_t *qh = transfer->data;
     struct ehci_transaction_t *first;
     volatile struct usb_transaction_t *usbtrans;
     int done = 1;
@@ -916,16 +938,16 @@ static void ehci_wait_transfer(struct usb_transfer_t *transfer)
 }
 
 
-static struct ehci_td_t *ehci_alloc_td(struct usb_dev_t *usb, uintptr_t *tdphys)
+static volatile struct ehci_td_t *ehci_alloc_td(struct usb_dev_t *usb, uintptr_t *tdphys)
 {
-    struct ehci_td_t *td;
+    volatile struct ehci_td_t *td;
 
     if(!(td = alloc_td(usb->priv, tdphys)))
     {
         return NULL;
     }
 
-    A_memset(td, 0, sizeof(struct ehci_td_t));
+    A_memset((void *)td, 0, sizeof(struct ehci_td_t));
     td->next_qtd = 0x01;
     td->next_qtd_alt = 0x01;
 
@@ -936,7 +958,7 @@ static struct ehci_td_t *ehci_alloc_td(struct usb_dev_t *usb, uintptr_t *tdphys)
 }
 
 
-static int ehci_alloc_tdbuf(struct usb_dev_t *usb, struct ehci_td_t *td, 
+static int ehci_alloc_tdbuf(struct usb_dev_t *usb, volatile struct ehci_td_t *td, 
                             uintptr_t *virt, size_t len)
 {
     /*
@@ -974,7 +996,7 @@ static int ehci_td_setup(struct usb_transaction_t *transaction,
 {
     struct usb_dev_t *usb = transaction->dev;
     struct ehci_dev_t *ehci = (struct ehci_dev_t *)usb->priv;
-    struct ehci_td_t *td;
+    volatile struct ehci_td_t *td;
     volatile struct usb_request_t *req;
     uintptr_t bufvirt, tdphys;
 
@@ -1004,7 +1026,7 @@ static int ehci_td_setup(struct usb_transaction_t *transaction,
     req->len = transaction->len;
 
     et->tdbuf = (void *)bufvirt;
-    et->tdvirt = td;
+    et->tdvirt = (void *)td;
     et->tdphys = (void *)tdphys;
 
     return 0;
@@ -1017,7 +1039,7 @@ static int ehci_td_setup_io(struct usb_transaction_t *transaction,
 {
     struct usb_dev_t *usb = transaction->dev;
     struct ehci_dev_t *ehci = (struct ehci_dev_t *)usb->priv;
-    struct ehci_td_t *td;
+    volatile struct ehci_td_t *td;
     uintptr_t bufvirt, tdphys;
 
     if(!(td = ehci_alloc_td(usb, &tdphys)))
@@ -1038,14 +1060,14 @@ static int ehci_td_setup_io(struct usb_transaction_t *transaction,
     }
 
     et->tdbuf = (void *)bufvirt;
-    et->tdvirt = td;
+    et->tdvirt = (void *)td;
     et->tdphys = (void *)tdphys;
 
     return 0;
 }
 
 
-#define APPEND_TD(tranfer, et)                                          \
+#define APPEND_TD(transfer, et)                                         \
     if(transfer && transfer->trans_tail) {                              \
         struct ehci_transaction_t *last = transfer->trans_tail->data;   \
         last->tdvirt->next_qtd = ((uintptr_t)et->tdphys);               \
@@ -1075,7 +1097,7 @@ static int ehci_setup_transaction(struct usb_transaction_t *transaction)
         return -ENOMEM;
     }
 
-    APPEND_TD(tranfer, et);
+    APPEND_TD(transfer, et);
 
     return 0;
 }
@@ -1108,7 +1130,7 @@ static void ehci_in_transaction(struct usb_transaction_t *transaction)
         return;
     }
 
-    APPEND_TD(tranfer, et);
+    APPEND_TD(transfer, et);
 }
 
 
@@ -1144,7 +1166,7 @@ static void ehci_out_transaction(struct usb_transaction_t *transaction)
         A_memcpy(et->tdbuf, transaction->buf, transaction->len);
     }
 
-    APPEND_TD(tranfer, et);
+    APPEND_TD(transfer, et);
 }
 
 #undef APPEND_TD
@@ -1380,29 +1402,28 @@ static int ehci_start(volatile struct ehci_dev_t *ehci)
     dword |= EHCI_USBCMD_FRLIST_1024;
     pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
 
+    // program list base addresses while halted
     pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_PERIODICLISTBASE, (uintptr_t)ehci->framelist_phys);
-    enable_periodic_sched(ehci);
-
     pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_ASYNCLISTADDR, ehci->async_qh->self_phys);
+
+    // clear the status register and start the controller
+    printk("%s: starting controller\n", "ehci");
+    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, 0x3F);
+    dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBCMD);
+    dword |= (1 << 0);      // set the run/stop bit
+    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
+
+    // wait for HCHALTED to clear
+    while(pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS) & ECHI_USBSTS_HCHALTED)
+    {
+        tick_delay(1);
+    }
+
+    enable_periodic_sched(ehci);
     enable_async_sched(ehci);
 
-    // clear the status register
-    pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBSTS, 0x3F);
-
-    // start the controller
     dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS);
-
-    if(dword & ECHI_USBSTS_HCHALTED)
-    {
-        printk("%s: starting controller\n", "ehci");
-        dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBCMD);
-        dword |= (1 << 0);      // set the run/stop bit
-        pcidev_outl(ehci, EHCI_REG_HCOP + HCOP_USBCMD, dword);
-
-        tick_delay(50);
-        dword = pcidev_inl(ehci, EHCI_REG_HCOP + HCOP_USBSTS);
-        printk("ehci: controller status 0x%x\n", dword);
-    }
+    printk("%s: controller status 0x%x\n", "ehci", dword);
 
     /*
     for(volatile int i = 0; i < ehci->port_count; i++)
@@ -1773,5 +1794,6 @@ static struct usb_ops_t ehci_ops =
     .free_transaction_data = ehci_free_usb_transaction_data,
     .get_next_addr = ehci_get_next_addr,
     .free_addr = ehci_free_addr,
+    .update_endpoint_info = NULL,
 };
 

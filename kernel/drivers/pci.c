@@ -698,6 +698,33 @@ static void pci_check_func(uint16_t segment,
     {
         vbox_init(pci);
     }
+    else if((vendor == 0x168c) &&
+            (dev_id == 0x002a ||
+             dev_id == 0x002b ||
+             dev_id == 0x002c ||
+             dev_id == 0x0030 ||
+             dev_id == 0x0034))
+    {
+        /*
+         * Force gcc to ignore the "void * to function pointer cast" warning
+         */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+
+        int (*atkfunc)(struct pci_dev_t *);
+        if((atkfunc = ksym_value("ath9k_pci_dev_init")))
+        {
+            atkfunc(pci);
+        }
+        else
+        {
+            printk("pci: could not find wlan module\n");
+            //screen_refresh(NULL);
+            //for(;;);
+        }
+
+#pragma GCC diagnostic pop
+    }
 }
 
 
@@ -908,6 +935,81 @@ void pci_get_bar_info(struct pci_dev_t *pci, struct pci_bar_t *out)
 }
 
 
+uintptr_t pci_get_io_size(struct pci_dev_t *pci, unsigned int barindex)
+{
+    uintptr_t barval, barsz;
+
+#define BAR_OFFSET(i)               (0x10 + (i * 4))
+
+    // determine the size of the BAR
+    barval = pci->bar[barindex];
+
+    if(barval == 0)
+    {
+        return 0;
+    }
+
+    pci_config_write_long(pci, BAR_OFFSET(barindex), 0xffffffff);
+    barsz = pci_config_read_long(pci, BAR_OFFSET(barindex));
+    barsz &= ~0xf;    // mask the lower 4 bits
+    barsz = (~barsz & 0xffffffff) + 1;     // invert and add 1
+    pci_config_write_long(pci, BAR_OFFSET(barindex), barval);
+    barval = pci_config_read_long(pci, BAR_OFFSET(barindex));
+
+    printk("pci: BAR%d " _XPTR_ ", iosize " _XPTR_ "\n", barindex, barval, barsz);
+
+#undef BAR_OFFSET
+
+    return barsz;
+}
+
+
+uintptr_t pci_get_bar_addr(struct pci_dev_t *pci, unsigned int barindex)
+{
+    if((pci->bar[barindex] & 0x4))
+    {
+        return (uintptr_t)pci->bar[barindex] | ((uintptr_t)(pci->bar[barindex + 1]) << 32);
+    }
+    else
+    {
+        return (uintptr_t)pci->bar[barindex];
+    }
+}
+
+
+/*
+void pci_map_io_space(struct pci_dev_t *pci, uintptr_t barval, uintptr_t sz, unsigned int iotype)
+{
+    // check whether I/O is memory-mapped or normal I/O
+    if(iotype == PCI_IOTYPE_IO)
+    {
+        // I/O
+        pci->iobase = barval & ~0x3;
+        pci->flags &= ~PCIDEV_FLAG_MMIO;
+    }
+    else
+    {
+        // MMIO
+        barval = barval & ~0xf;
+        pci->iobase = mmio_map(barval, barval + sz);
+        pci->flags |= PCIDEV_FLAG_MMIO;
+    }
+}
+
+
+void pci_free_io_space(struct pci_dev_t *pci)
+{
+    if(pci->flags & PCIDEV_FLAG_MMIO)
+    {
+        vmmngr_free_pages(pci->iobase, pci->iobase + pci->iosize);
+    }
+
+    pci->iobase = 0;
+    pci->iosize = 0;
+}
+*/
+
+
 uintptr_t get_msi_addr(uint64_t *msidata, unsigned int vector,
                        int32_t cpuid, int edge, int deassert)
 {
@@ -927,6 +1029,13 @@ int enable_msi(struct pci_dev_t *pci)
     uint32_t stat, capptr, capreg, msireg = 0;
     uint64_t msidata = 0;
     uintptr_t msiaddr;
+
+    // don't bother if already set up
+    if((pci->flags & PCIDEV_FLAG_MSIX_ENABLED) ||
+       (pci->flags & PCIDEV_FLAG_MSI_ENABLED))
+    {
+        return 0;
+    }
 
     // read the status register
     stat = pci_config_read_long(pci, 0x04);
@@ -967,18 +1076,40 @@ int enable_msi(struct pci_dev_t *pci)
             return -ENOENT;
         }
 
-        uintptr_t s = int_off();
+        capreg = pci_config_read_long(pci, msireg);
 
-        pci->irq[0] = alloc_irq_vector() - 32;
-        printk("pci: registering handler for MSI IRQ %d\n", pci->irq[0]);
-        register_interrupt_handler(pci->irq[0] + 32, &pci->irq_handler);
+        // determine how many vectors are required by the device
+        // this affects vector alignment when we alloc irq vectors
+        // Cap + 0x2 = Multiple Message Capable field (3:1)
+        uint32_t mmc = ((capreg >> 16) >> 1) & 0x07;
+        uint32_t reqcnt = 1 << mmc;
+        uint32_t alignmask = reqcnt - 1;
+        unsigned int vector;
 
-        int_on(s);
+        if((vector = alloc_aligned_irq_block(reqcnt, alignmask)) == (unsigned int)-1)
+        {
+            printk("pci: failed to alloc IRQ vector block of %d\n", reqcnt);
+            return -ENOMEM;
+        }
+
+        //pci->irq[0] = alloc_irq_vector() - 32;
+        pci->irq[0] = vector - 32;
+        pci->msi_count = reqcnt;
+
+        if(pci->irq_handler.handler)
+        {
+            uint32_t i;
+
+            printk("pci: registering handler for MSI IRQ %d (%d vector(s))\n", pci->irq[0], reqcnt);
+
+            for(i = 0; i < reqcnt; i++)
+            {
+                register_interrupt_handler(vector + i, &pci->irq_handler);
+            }
+        }
 
         // get MSI address
         msiaddr = get_msi_addr(&msidata, pci->irq[0] + 32, lapic_cur_cpu(), 1, 0);
-
-        capreg = pci_config_read_long(pci, msireg);
         printk("enable_msi: msiaddr %lx, msidata %lx, capreg %x\n", msiaddr, msidata, capreg);
 
         if((capreg & 0xFF) == CAPID_MSIX)
@@ -1021,6 +1152,7 @@ int enable_msi(struct pci_dev_t *pci)
             capreg &= ~(1 << 30);
             capreg |= (1 << 31);
             pci_config_write_long(pci, msireg, capreg);
+            pci->flags |= PCIDEV_FLAG_MSIX_ENABLED;
         }
         else if((capreg & 0xFF) == CAPID_MSI)
         {
@@ -1051,9 +1183,10 @@ int enable_msi(struct pci_dev_t *pci)
             }
 
             // enable MSI
-            msgctrl |= 1;
+            msgctrl = msgctrl | (1 << 0) | (mmc << 4);
             capreg = (capreg & 0xFFFF) | (msgctrl << 16);
             pci_config_write_long(pci, msireg, capreg);
+            pci->flags |= PCIDEV_FLAG_MSI_ENABLED;
         }
         else
         {

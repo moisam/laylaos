@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG
@@ -84,7 +85,7 @@ static unsigned int ohci_get_next_addr(void *__ohci)
     struct ohci_dev_t *ohci = __ohci;
     volatile unsigned int i, j;
 
-    for(i = 0; i < (MAX_DEV_PER_HC / sizeof(uint32_t)); i++)
+    for(i = 0; i < (MAX_DEV_PER_HC / 32); i++)
     {
         for(j = 0; j < 32; j++)
         {
@@ -652,7 +653,7 @@ static void ohci_wait_transfer(struct usb_transfer_t *transfer)
 {
     //struct ohci_dev_t *ohci = (struct ohci_dev_t *)transfer->dev->priv;
     volatile struct usb_transaction_t *usbtrans = transfer->trans_head;
-    volatile int timeout = 150000;
+    volatile int timeout = 1500000;
     struct ohci_ed_t *ed = transfer->data;
 
     if(!ed)
@@ -1472,5 +1473,6 @@ static struct usb_ops_t ohci_ops =
     .free_transaction_data = ohci_free_usb_transaction_data,
     .get_next_addr = ohci_get_next_addr,
     .free_addr = ohci_free_addr,
+    .update_endpoint_info = NULL,
 };
 

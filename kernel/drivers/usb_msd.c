@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG
@@ -344,7 +345,7 @@ static inline int sense_ok(struct usb_interface_t *iface, char *statbuf);
 
 static int send_scsi_cmd(struct usb_interface_t *iface, 
                          uint8_t *cmdbuf, uint16_t __len,
-                         void *buf, void *statbuf)
+                         void *buf, void *caller_statbuf)
 {
     struct usb_cmd_blk_wrapper_t cbw;
     struct usb_transfer_t transfer;
@@ -352,8 +353,18 @@ static int send_scsi_cmd(struct usb_interface_t *iface,
     size_t len = __len;
     uint32_t tag;
     uint32_t blksz = iface->bytes_per_sector;
+    void *statbuf;
 
-    kernel_mutex_lock_infinite_wait(&iface->usb->lock);
+    //kernel_mutex_lock_infinite_wait(&iface->usb->lock);
+    while(kernel_mutex_trylock(&iface->usb->lock) != 0)
+    {
+        set_task_waking_signal(this_core->cur_task, 0);
+        __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
+        selrecord(&iface->usb->select_channel);
+        set_task_waitchan(this_core->cur_task, &iface->usb->select_channel);
+        set_task_state(this_core->cur_task, TASK_SLEEPING);
+        scheduler();
+    }
 
     tag = iface->cur_tag++;
     prep_scsi_cmd(&cbw, tag, cmdbuf, len, blksz);
@@ -368,8 +379,9 @@ static int send_scsi_cmd(struct usb_interface_t *iface,
     {
         switch_tty(1);
         printk("usb: failed to issue SCSI cmd 0x%x (send_scsi_cmd)\n", cmdbuf[0]);
-        kpanic("*****\n");
         kernel_mutex_unlock(&iface->usb->lock);
+        selwakeup(&iface->usb->select_channel);
+        kpanic("*****\n");
         return -EIO;
     }
 
@@ -381,15 +393,28 @@ static int send_scsi_cmd(struct usb_interface_t *iface,
         len *= blksz;
     }
 
-    statbuf = statbuf ? statbuf : tmp;
-
-    usb_setup_transfer(iface->usb, iface->endpoint_in, &transfer, USB_TRANSFER_BULK);
+    statbuf = caller_statbuf ? caller_statbuf : tmp;
 
     if(len)
     {
+        usb_setup_transfer(iface->usb, iface->endpoint_in, &transfer, USB_TRANSFER_BULK);
         usb_in_transaction(&transfer, 0, buf, len);
+        usb_schedule_transfer(&transfer);
+        usb_wait_transfer(&transfer);
+        usb_delete_transfer(&transfer);
+
+        if(!transfer.success)
+        {
+            switch_tty(1);
+            printk("usb: failed to read SCSI cmd data (send_scsi_cmd)\n");
+            kernel_mutex_unlock(&iface->usb->lock);
+            selwakeup(&iface->usb->select_channel);
+            kpanic("*****\n");
+            return -EIO;
+        }
     }
 
+    usb_setup_transfer(iface->usb, iface->endpoint_in, &transfer, USB_TRANSFER_BULK);
     usb_in_transaction(&transfer, 0, statbuf, 13);
     usb_schedule_transfer(&transfer);
     usb_wait_transfer(&transfer);
@@ -405,12 +430,14 @@ static int send_scsi_cmd(struct usb_interface_t *iface,
 
         switch_tty(1);
         printk("usb: failed to read SCSI cmd status (send_scsi_cmd)\n");
-        kpanic("*****\n");
         kernel_mutex_unlock(&iface->usb->lock);
+        selwakeup(&iface->usb->select_channel);
+        kpanic("*****\n");
         return -EIO;
     }
 
     kernel_mutex_unlock(&iface->usb->lock);
+    selwakeup(&iface->usb->select_channel);
 
     return check_scsi_cmd(iface, tag, statbuf);
 }
@@ -418,7 +445,7 @@ static int send_scsi_cmd(struct usb_interface_t *iface,
 
 static int send_scsi_cmd_out(struct usb_interface_t *iface, 
                              uint8_t *cmdbuf, uint16_t __len,
-                             void *buf, void *statbuf)
+                             void *buf, void *caller_statbuf)
 {
     struct usb_cmd_blk_wrapper_t cbw;
     struct usb_transfer_t transfer;
@@ -426,13 +453,25 @@ static int send_scsi_cmd_out(struct usb_interface_t *iface,
     size_t len = __len;
     uint32_t tag;
     uint32_t blksz = iface->bytes_per_sector;
+    void *statbuf;
 
-    kernel_mutex_lock_infinite_wait(&iface->usb->lock);
+    //kernel_mutex_lock_infinite_wait(&iface->usb->lock);
+    while(kernel_mutex_trylock(&iface->usb->lock) != 0)
+    {
+        set_task_waking_signal(this_core->cur_task, 0);
+        __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
+        selrecord(&iface->usb->select_channel);
+        set_task_waitchan(this_core->cur_task, &iface->usb->select_channel);
+        set_task_state(this_core->cur_task, TASK_SLEEPING);
+        scheduler();
+    }
 
     tag = iface->cur_tag++;
     prep_scsi_cmd(&cbw, tag, cmdbuf, len, blksz);
 
-    if(cmdbuf[0] == SCSI_CMD_WRITE6 || cmdbuf[0] == SCSI_CMD_WRITE10 ||
+    if(cmdbuf[0] == SCSI_CMD_READ6 || cmdbuf[0] == SCSI_CMD_READ10 ||
+       cmdbuf[0] == SCSI_CMD_READ12 || cmdbuf[0] == SCSI_CMD_READ16 ||
+       cmdbuf[0] == SCSI_CMD_WRITE6 || cmdbuf[0] == SCSI_CMD_WRITE10 ||
        cmdbuf[0] == SCSI_CMD_WRITE12 || cmdbuf[0] == SCSI_CMD_WRITE16)
     {
         len *= blksz;
@@ -449,12 +488,13 @@ static int send_scsi_cmd_out(struct usb_interface_t *iface,
     {
         switch_tty(1);
         printk("usb: failed to issue SCSI cmd 0x%x (send_scsi_cmd_out)\n", cmdbuf[0]);
-        kpanic("*****\n");
         kernel_mutex_unlock(&iface->usb->lock);
+        selwakeup(&iface->usb->select_channel);
+        kpanic("*****\n");
         return -EIO;
     }
 
-    statbuf = statbuf ? statbuf : tmp;
+    statbuf = caller_statbuf ? caller_statbuf : tmp;
 
     usb_setup_transfer(iface->usb, iface->endpoint_in, &transfer, USB_TRANSFER_BULK);
     usb_in_transaction(&transfer, 0, statbuf, 13);
@@ -466,14 +506,16 @@ static int send_scsi_cmd_out(struct usb_interface_t *iface,
     {
         switch_tty(1);
         printk("usb: failed to read SCSI cmd status (send_scsi_cmd_out)\n");
-        kpanic("*****\n");
         kernel_mutex_unlock(&iface->usb->lock);
+        selwakeup(&iface->usb->select_channel);
+        kpanic("*****\n");
         return -EIO;
     }
 
     kernel_mutex_unlock(&iface->usb->lock);
+    selwakeup(&iface->usb->select_channel);
 
-    return 0;
+    return check_scsi_cmd(iface, tag, statbuf);
 }
 
 

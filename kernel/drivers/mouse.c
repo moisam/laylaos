@@ -72,6 +72,11 @@ void mouse_handle_code(int code)
 
     //printk("[%d] %x,", mouse_cycle, code);
 
+    if(byte_count == 0)
+    {
+        return;
+    }
+
     mouse_byte[mouse_cycle] = code;
     mouse_cycle++;
 

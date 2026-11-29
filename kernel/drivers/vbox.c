@@ -117,6 +117,7 @@ struct vbox_mouse_absolute_t
     int32_t y;
 } __attribute__((packed));
 
+
 int vbox_irq = 0;
 unsigned int vbox_port = 0;
 uintptr_t vbox_vmmdev_phys = 0;
@@ -142,6 +143,7 @@ static int vbox_mouse_y = 0;
 
 uint32_t vbox_xres = 0;
 uint32_t vbox_yres = 0;
+volatile int disable_vbox_mouse = 0;
 
 // defined in dev/chr/input_mouse.c
 extern mouse_buttons_t cur_button_state;
@@ -326,7 +328,7 @@ int vbox_intr(struct regs *r, void *arg)
 
     //printk("vbox_intr: ev 0x%x, ", ev);
 
-    if(ev & VBOX_EVENT_MOUSE)
+    if((ev & VBOX_EVENT_MOUSE) && !disable_vbox_mouse)
     {
         int x, y;
         

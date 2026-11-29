@@ -780,7 +780,7 @@ long wait_for_port(HBA_PORT *port, int slot, volatile struct kernel_mutex_t *mut
         
         if(port->is & HBA_PORT_IS_TFES)    // task file error
         {
-            printk("ahci: disk read error\n");
+            //printk("ahci: disk read error\n");
 
             // reset TFES
             port->is |= HBA_PORT_IS_TFES;
@@ -795,7 +795,7 @@ long wait_for_port(HBA_PORT *port, int slot, volatile struct kernel_mutex_t *mut
     
     if(port->is & HBA_PORT_IS_TFES)    // task file error
     {
-        printk("ahci: disk read error\n");
+        //printk("ahci: disk read error\n");
 
         // reset TFES
         port->is |= HBA_PORT_IS_TFES;
@@ -1541,21 +1541,7 @@ void ahci_init(struct pci_dev_t *pci)
     A_memset(ahci, 0, sizeof(struct ahci_dev_t));
     
     printk("ahci: found an AHCI device controller\n");
-
-#define BAR5_OFFSET             0x24
-
-    // determine the size of the BAR
-    bar5 = pci->bar[5];
-    pci_config_write_long(pci, BAR5_OFFSET, 0xffffffff);
-    ahci->iosize = pci_config_read_long(pci, BAR5_OFFSET);
-    ahci->iosize &= ~0xf;    // mask the lower 4 bits
-    ahci->iosize = (~(ahci->iosize) & 0xffffffff) + 1;     // invert and add 1
-    pci_config_write_long(pci, BAR5_OFFSET, bar5);
-    bar5 = pci_config_read_long(pci, BAR5_OFFSET);
-    
-    //printk("bar0 0x%lx, hda->iosize 0x%lx\n", bar0, hda->iosize);
-
-#undef BAR5_OFFSET
+    ahci->iosize = pci_get_io_size(pci, 5);
     
     // check whether I/O is memory-mapped or normal I/O
     if((pci->bar[5] & 0x1))
@@ -1568,7 +1554,8 @@ void ahci_init(struct pci_dev_t *pci)
     else
     {
         // MMIO
-        bar5 = pci->bar[5] & ~0xf;
+        bar5 = pci_get_bar_addr(pci, 5);
+        bar5 &= ~0xf;
         ahci->iobase = mmio_map(bar5, bar5 + ahci->iosize);
     }
 

@@ -51,15 +51,15 @@ static int last_unit = 0;
 struct hda_dev_t *first_hda = NULL;
 
 int hda_intr(struct regs *r, void *arg);
-//void hda_task_func(void *arg);
 
 // device for dummy output
 static struct hda_dev_t dummy_hda = { 0, };
 static struct hda_out_t dummy_out = { 0, };
+static struct hda_in_t  dummy_in  = { 0, };
 
 
-static int hda_send_verb(struct hda_dev_t *hda, uint32_t verb,
-                                                uint64_t *response)
+static int hda_send_verb(volatile struct hda_dev_t *hda, uint32_t verb,
+                                                         uint64_t *response)
 {
     uint16_t wp = hda_inw(REG_CORBWP);
     uint16_t rp1 = hda_inw(REG_RIRBWP);
@@ -102,7 +102,7 @@ static inline uint32_t hda_make_verb(uint32_t codec, uint32_t node,
 }
 
 
-static inline uint32_t hda_get_codec_param(struct hda_dev_t *hda,
+static inline uint32_t hda_get_codec_param(volatile struct hda_dev_t *hda,
                                            uint32_t codec, uint32_t node,
                                            uint32_t param)
 {
@@ -129,7 +129,7 @@ static inline uint32_t hda_get_codec_param(struct hda_dev_t *hda,
 }
 
 
-static inline uint32_t hda_get_verb_response(struct hda_dev_t *hda,
+static inline uint32_t hda_get_verb_response(volatile struct hda_dev_t *hda,
                                              uint32_t codec, uint32_t node,
                                              uint32_t payload)
 {
@@ -155,12 +155,15 @@ static inline uint32_t hda_get_verb_response(struct hda_dev_t *hda,
 }
 
 
-static inline void hda_set_output_format(struct hda_dev_t *hda,
+static inline void hda_set_output_format(volatile struct hda_dev_t *hda,
                                          struct hda_out_t *out)
 {
     uint64_t qword;
     uint16_t word;
 
+    /*
+     * See the spec: pages 49 and 60.
+     */
     word = out->sample_format | out->sample_rate | (out->nchan - 1);
     hda_send_verb(hda, hda_make_verb(out->codec, out->node,
                                      VERB_SET_FORMAT | word), &qword);
@@ -168,16 +171,40 @@ static inline void hda_set_output_format(struct hda_dev_t *hda,
 }
 
 
-static int hda_add_codec_output(struct hda_dev_t *hda, int codec, int node)
+static void hda_set_input_format(volatile struct hda_dev_t *hda, struct hda_in_t *in)
+{
+    uint64_t qword;
+    uint16_t word;
+
+    word = in->sample_format | in->sample_rate | (in->nchan - 1);
+    hda_send_verb(hda, hda_make_verb(in->codec, in->node,
+                                     VERB_SET_FORMAT | word), &qword);
+    hda_outw(in->base_port + REG_OFFSET_OUT_FMT, word);
+}
+
+
+static int hda_add_codec_output(volatile struct hda_dev_t *hda, int codec, int node)
 {
     struct hda_out_t *out;
-    //uintptr_t phys, virt;
     uint64_t qword;
     uint32_t dword;
     uint16_t word;
     uint8_t byte;
     size_t i;
     int timeout;
+
+    if(hda->out)
+    {
+        out = hda->out;
+        out->codec = codec;
+        out->node = node;
+        hda_set_output_format(hda, out);
+        hda_send_verb(hda, hda_make_verb(codec, node,
+                                         VERB_SET_STREAM_CHANNEL | (1 << 4)), &qword);
+        dword = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_OUT_AMP_CAPS);
+        out->amp_gain_steps = (dword >> 8) & 0x7f;
+        return 0;
+    }
 
     if(!(out = kmalloc(sizeof(struct hda_out_t))))
     {
@@ -258,7 +285,7 @@ static int hda_add_codec_output(struct hda_dev_t *hda, int codec, int node)
     word |= 0x1c;
 
     // set stream number (we are using the first output stream)
-    byte = (1 /* (hda->nin & 0xf) */ << 4);
+    byte = (1 << 4);
     hda_outb(out->base_port + REG_OFFSET_OUT_CTLU, byte);
 
     // clear status bits
@@ -277,41 +304,11 @@ static int hda_add_codec_output(struct hda_dev_t *hda, int codec, int node)
 
     // set stream channel (again, we are using the first output stream)
     hda_send_verb(hda, hda_make_verb(codec, node,
-                                     VERB_SET_STREAM_CHANNEL |
-                                        (1 /* (hda->nin & 0xf) */ << 4)), &qword);
+                                     VERB_SET_STREAM_CHANNEL | (1 << 4)), &qword);
 
     dword = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_OUT_AMP_CAPS);
     out->amp_gain_steps = (dword >> 8) & 0x7f;
     printk("hdi: gain steps 0x%x (amp caps 0x%x)\n", out->amp_gain_steps, dword);
-
-
-    /*
-    uint64_t response;
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_EAPD_BTL);
-    printk("eapd 0x%x, ", dword);
-    hda_send_verb(hda, hda_make_verb(out->codec, out->node,
-                                             VERB_SET_EAPD_BTL | dword | (1 << 1)),
-                                                  &response);
-    tick_delay(10);
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_EAPD_BTL);
-    printk("eapd 0x%x, ", dword);
-
-
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_AMP_GAIN_MUTE | (1 << 15) | (1 << 13));
-    printk("lgain 0x%x, ", dword);
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_AMP_GAIN_MUTE | (1 << 15) | (0 << 13));
-    printk("rgain 0x%x, ", dword);
-
-    hda_send_verb(hda, hda_make_verb(out->codec, out->node,
-                                             VERB_SET_AMP_GAIN_MUTE | 0xb000 | 127),
-                                                  &response);
-
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_AMP_GAIN_MUTE | (1 << 15) | (1 << 13));
-    printk("lgain 0x%x, ", dword);
-    dword = hda_get_verb_response(hda, codec, node, VERB_GET_AMP_GAIN_MUTE | (1 << 15) | (0 << 13));
-    printk("rgain 0x%x\n", dword);
-    */
-
 
     // enable IRQs from this stream
     dword = hda_inl(REG_INTCTL);
@@ -344,113 +341,263 @@ static int hda_add_codec_output(struct hda_dev_t *hda, int codec, int node)
 }
 
 
-static void widget_print_conn(struct hda_dev_t *hda, int codec, int node)
+static int hda_add_codec_input(volatile struct hda_dev_t *hda, int codec, int node)
 {
-    uint32_t n, conn;
-    int i, index, shift, is_range;
+    struct hda_in_t *in;
+    uint64_t qword;
+    uint32_t dword;
+    uint16_t word;
+    uint8_t byte;
+    size_t i;
+    int timeout;
 
-    n = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_CONNLIST_LEN);
-
-    if(n == 0)
+    if(hda->in)
     {
-        //printk("  no connections\n");
-        return;
+        in = hda->in;
+        in->codec = codec;
+        in->node = node;
+        hda_set_input_format(hda, in);
+        hda_send_verb(hda, hda_make_verb(codec, node,
+                                         VERB_SET_STREAM_CHANNEL | (2 << 4)), &qword);
+        return 0;
     }
 
-    printk("  connections: ");
-
-    for(i = 0; i < (int)(n & 0x7f); i++)
+    if(!(in = kmalloc(sizeof(struct hda_in_t))))
     {
-        if(n & 0x80)        // long form node ids
-        {
-            index = i & ~3;
-            shift = 8 * (i & 3);
-        }
-        else                // short form node ids
-        {
-            index = i & ~1;
-            shift = 8 * (i & 1);
-        }
-
-        conn = hda_get_verb_response(hda, codec, node, VERB_GET_CONN_LIST | index);
-        conn >>= shift;
-
-        if(n & 0x80)
-        {
-            is_range = (conn & 0x8000);
-            conn &= 0x7fff;
-        }
-        else
-        {
-            is_range = (conn & 0x80);
-            conn &= 0x7f;
-        }
-
-        printk("%c%u", is_range ? '-' : ' ', conn);
+        return -ENOMEM;
     }
 
-    conn = hda_get_verb_response(hda, codec, node, VERB_GET_CONN_SELECT);
-    printk(" [cur %u]\n", conn);
+    A_memset(in, 0, sizeof(struct hda_in_t));
+    in->codec = codec;
+    in->node = node;
+    in->sample_format = BITS_16;
+    in->sample_rate = SR_48_KHZ;
+    in->nchan = 2;
+
+    in->base_port = REG_ISS0_CTL; 
+
+    if(!(in->pbdl_base = (uintptr_t)pmmngr_alloc_block()))
+    {
+        kfree(in);
+        return -ENOMEM;
+    }
+
+    in->bdl = (struct hda_bdl_entry_t *)mmio_map(in->pbdl_base, in->pbdl_base + PAGE_SIZE);
+    A_memset(in->bdl, 0, PAGE_SIZE);
+
+    for(i = 0; i < BDL_ENTRIES; i += 2)
+    {
+        if(!(in->bdl[i].paddr = (uintptr_t)pmmngr_alloc_block()))
+        {
+            kfree(in);
+            return -ENOMEM;
+        }
+
+        in->vbdl[i] = mmio_map(in->bdl[i].paddr, in->bdl[i].paddr + PAGE_SIZE);
+        A_memset((void *)in->vbdl[i], 0, PAGE_SIZE);
+
+        in->bdl[i].len = BDL_BUFSZ;
+        in->bdl[i].flags = 1;
+
+        in->bdl[i + 1].len = BDL_BUFSZ;
+        in->bdl[i + 1].flags = 1;
+
+        in->bdl[i + 1].paddr = in->bdl[i].paddr + (PAGE_SIZE >> 1);
+        in->vbdl[i + 1] = in->vbdl[i] + (PAGE_SIZE >> 1);
+    }
+
+    // set BDL address
+    hda_outl(in->base_port + REG_OFFSET_OUT_BDLPL, (in->pbdl_base & 0xffffffff));
+    hda_outl(in->base_port + REG_OFFSET_OUT_BDLPU, (in->pbdl_base >> 32));
+
+    // exit stream reset
+    word = hda_inw(in->base_port + REG_OFFSET_OUT_CTLL);
+    hda_outw(in->base_port + REG_OFFSET_OUT_CTLL, word & ~0x1);
+
+    // wait 400 msecs (40 ticks at a rate of 100 ticks per sec)
+    timeout = 40;
+    word = hda_inw(in->base_port + REG_OFFSET_OUT_CTLL);
+
+    while(((word & 0x1) != 0) && timeout--)
+    {
+        tick_delay(1);
+        word = hda_inw(in->base_port + REG_OFFSET_OUT_CTLL);
+    }
+
+    if(timeout <= 0)
+    {
+        printk("hda: input stream reset timeout\n");
+        kfree(in);
+        return -ETIMEDOUT;
+    }
+
+    word = hda_inw(in->base_port + REG_OFFSET_OUT_CTLL);
+
+    // clear reset, run, stripe mask, traffic priority, bidirectional dir, 
+    // stream data tag
+    word &= ~0x03;
+
+    // enable IRQs
+    word |= 0x1c;
+
+    // set stream number (we are using stream 2 as the first input stream)
+    byte = (2 << 4);
+    hda_outb(in->base_port + REG_OFFSET_OUT_CTLU, byte);
+
+    // clear status bits
+    byte = hda_inb(in->base_port + REG_OFFSET_OUT_STS);
+    hda_outb(in->base_port + REG_OFFSET_OUT_STS, byte | 0xe);
+
+    hda_outl(in->base_port + REG_OFFSET_OUT_CBL, BDL_ENTRIES * BDL_BUFSZ);
+
+    word = hda_inw(in->base_port + REG_OFFSET_OUT_STLVI);
+    word &= ~0xff;
+    word |= (BDL_ENTRIES - 1);
+    hda_outw(in->base_port + REG_OFFSET_OUT_STLVI, word);
+
+    // set input format
+    hda_set_input_format(hda, in);
+
+    // set stream channel (again, we are using stream 2 as the first input stream)
+    hda_send_verb(hda, hda_make_verb(codec, node, VERB_SET_STREAM_CHANNEL | (2 << 4)), &qword);
+
+    // enable IRQs from this stream
+    dword = hda_inl(REG_INTCTL);
+    dword |= 0xff;
+    hda_outl(REG_INTCTL, dword);
+
+    // add to device struct
+    in->next = NULL;
+
+    if(hda->in == NULL)
+    {
+        hda->in = in;
+    }
+    else
+    {
+        struct hda_in_t *tmp = hda->in;
+
+        while(tmp->next)
+        {
+            tmp = tmp->next;
+        }
+
+        tmp->next = in;
+    }
+
+    return 0;
 }
 
 
-struct path_segment_t
+static inline void free_path_segments(struct path_segment_t *seg)
 {
-    int codec;
-    int node;
-    int next_index;
-    uint8_t type;
-    uint32_t pin_config, pin_sense;
     struct path_segment_t *next;
-};
+
+    while(seg)
+    {
+        next = seg->next;
+        kfree(seg);
+        seg = next;
+    }
+}
 
 
-static struct path_segment_t *next_path_segment(struct hda_dev_t *hda, int codec, int node)
+static inline
+struct path_segment_t *alloc_path_segment(struct hda_dev_t *hda, int codec, int node, 
+                                          uint8_t type, uint8_t is_input)
+{
+    struct path_segment_t *seg;
+
+    if(!(seg = kmalloc(sizeof(struct path_segment_t))))
+    {
+        kpanic("hda: failed to allocate memory for path segment\n");
+    }
+
+    seg->type = type;
+    seg->codec = codec;
+    seg->node = node;
+    seg->next_index = 0;
+    seg->next = NULL;
+    seg->is_input = is_input;
+
+    if(type == WIDGET_PIN)           // pin complex
+    {
+        seg->pin_config = hda_get_verb_response(hda, codec, node, VERB_GET_CONFIG_DEFAULT);
+        seg->pin_sense = hda_get_verb_response(hda, codec, node, VERB_GET_PIN_SENSE);
+    }
+    else
+    {
+        seg->pin_config = 0;
+    }
+
+    return seg;
+}
+
+
+static struct path_segment_t *next_path_segment(struct hda_dev_t *hda,
+                                                int codec, int node,
+                                                int min_node, int max_node,
+                                                uint8_t is_input)
 {
     struct path_segment_t *seg, *next;
+    struct path_segment_t *best_fallback = NULL;
     uint32_t cap;
     uint8_t type;
     uint32_t n, conn;
     int i, index, shift;
 
-    cap = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_WIDGET_CAPS);
-    type = ((cap >> 20) & 0xf);
-
-    if(type == WIDGET_OUTPUT)       // audio output
+    if(node < min_node || node > max_node)
     {
-        if(!(seg = kmalloc(sizeof(struct path_segment_t))))
-        {
-            kpanic("hda: failed to allocate memory for path segment\n");
-        }
-
-        seg->type = type;
-        seg->codec = codec;
-        seg->node = node;
-        seg->next_index = 0;
-        seg->pin_config = 0;
-        seg->next = NULL;
-
-        return seg;
+        return NULL;
     }
 
+    cap = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_WIDGET_CAPS);
+
+    if(cap == 0xffffffff || cap == 0)
+    {
+        return NULL;
+    }
+
+    type = ((cap >> 20) & 0xf);
+    //printk("next_path_segment: cap 0x%x, type 0x%x\n", cap, type);
+
     n = hda_get_codec_param(hda, codec, node, WIDGET_PARAM_CONNLIST_LEN);
+    //printk("next_path_segment: n %d\n", n);
 
     if(n == 0)
     {
-        return NULL;
+        uint8_t expected = is_input ? WIDGET_PIN : WIDGET_OUTPUT;
+        //printk("next_path_segment: type %d, expected %d\n", type, expected);
+
+        if(type != expected)
+        {
+            return NULL;
+        }
+
+        if(is_input && type == WIDGET_PIN)
+        {
+            uint32_t cfg = hda_get_verb_response(hda, codec, node, VERB_GET_CONFIG_DEFAULT);
+
+            if(CONF_PORT_CONN(cfg) == 0x1)
+            {
+                return NULL;
+            }
+        }
+
+        return alloc_path_segment(hda, codec, node, type, is_input);
     }
 
     for(i = 0; i < (int)(n & 0x7f); i++)
     {
         if(n & 0x80)        // long form node ids
         {
-            index = i & ~3;
-            shift = 8 * (i & 3);
+            index = i & ~1;
+            shift = 16 * (i & 1);
         }
         else                // short form node ids
         {
-            index = i & ~1;
-            shift = 8 * (i & 1);
+            index = i & ~3;
+            shift = 8 * (i & 3);
         }
 
         conn = hda_get_verb_response(hda, codec, node, VERB_GET_CONN_LIST | index);
@@ -465,35 +612,44 @@ static struct path_segment_t *next_path_segment(struct hda_dev_t *hda, int codec
             conn &= 0x7f;
         }
 
-        if((next = next_path_segment(hda, codec, conn)))
+        if((next = next_path_segment(hda, codec, conn, min_node, max_node, is_input)))
         {
-            if(!(seg = kmalloc(sizeof(struct path_segment_t))))
+            struct path_segment_t *tail = next;
+            struct path_segment_t *leaf = next;
+
+            while(tail->next)
             {
-                kpanic("hda: failed to allocate memory for path segment\n");
+                tail = tail->next;
             }
 
-            if(type == WIDGET_PIN)           // pin complex
+            while(leaf->next)
             {
-                seg->pin_config = hda_get_verb_response(hda, codec, node, VERB_GET_CONFIG_DEFAULT);
-                seg->pin_sense = hda_get_verb_response(hda, codec, node, VERB_GET_PIN_SENSE);
+                leaf = leaf->next;
+            }
+
+            seg = alloc_path_segment(hda, codec, node, type, is_input);
+            seg->next_index = i;
+            tail->next = seg;
+
+            if(is_input && leaf->type == WIDGET_PIN &&
+               (CONF_PORT_CONN(leaf->pin_config) == 0x2 ||
+                CONF_PORT_CONN(leaf->pin_config) == 0x3))
+            {
+                return next;
+            }
+
+            if(!best_fallback)
+            {
+                best_fallback = next;
             }
             else
             {
-                seg->pin_config = 0;
+                free_path_segments(next);
             }
-
-            seg->type = type;
-            seg->codec = codec;
-            seg->node = node;
-            seg->next_index = i;
-            seg->next = NULL;
-            next->next = seg;
-
-            return next;
         }
     }
 
-    return NULL;
+    return best_fallback;
 }
 
 
@@ -550,26 +706,80 @@ static void print_path_segment(struct path_segment_t *seg, int level)
 }
 
 
-static int is_speaker_widget(struct path_segment_t *seg)
+/*
+ * Helper function to check if a headphone is connected.
+ */
+static int hda_is_jack_plugged(volatile struct hda_dev_t *hda, struct path_segment_t *seg)
 {
     if(seg->type == WIDGET_PIN)
     {
-        // With regards to speakers (not headphone jacks):
-        // On QEMU, there is one pin with a line out jack.
-        // On Oracle VM VirtualBox, there are multiple speaker jacks.
-        // On real hardware, there is a fixed device speaker.
-
-        uint8_t devtype = (seg->pin_config >> 20) & 0x0f;
-        //uint8_t portconn = (seg->pin_config >> 30) & 0x03;
-
-        return (/* portconn >= 2 && */ devtype == 1);
+        uint32_t response = hda_get_verb_response(hda, seg->codec, seg->node, VERB_GET_PIN_SENSE);
+        return (response & (1ULL << 31)) != 0;
     }
 
-    return seg->next ? is_speaker_widget(seg->next) : 0;
+    return seg->next ? hda_is_jack_plugged(hda, seg->next) : 0;
 }
 
 
-static void activate_path(struct hda_dev_t *hda, struct path_segment_t *seg)
+/*
+ * Helper function to enable detection of headphones (hot plugging).
+ */
+static void hda_enable_jack_detection(struct hda_dev_t *hda, struct path_segment_t *seg, uint8_t tag)
+{
+    if(seg->type == WIDGET_PIN)
+    {
+        uint64_t qword;
+
+        /*
+         * Payload Layout for Unsolicited Enable:
+         * Bit 7: Enable Bit (1 = Active)
+         * Bits 3:0: Tag (A unique identifier code)
+         */
+        uint8_t payload = (1 << 7) | tag; 
+
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
+                                         VERB_SET_UNSOLICITED_ENABLE | payload), &qword);
+        return;
+    }
+
+    if(seg->next)
+    {
+        hda_enable_jack_detection(hda, seg->next, tag);
+    }
+}
+
+
+static uint8_t hda_calc_default_gain(uint32_t amp_caps)
+{
+    uint8_t num_steps = (amp_caps >> 8) & 0x7f;
+    uint8_t offset = amp_caps & 0x7f;
+    uint8_t gain;
+
+    if(num_steps == 0)
+    {
+        return 0;
+    }
+
+    // Use offset (unity/0 dB) if within range, otherwise ~50% of steps
+    if(offset > 0 && offset <= num_steps)
+    {
+        gain = offset;
+    }
+    else
+    {
+        gain = num_steps / 2;
+    }
+
+    if(gain > num_steps)
+    {
+        gain = num_steps;
+    }
+
+    return gain & 0x7f; // bit 7 = 0 (unmuted)
+}
+
+
+static void activate_path(volatile struct hda_dev_t *hda, struct path_segment_t *seg)
 {
     uint32_t eapd_btl;
     uint64_t qword;
@@ -580,47 +790,229 @@ static void activate_path(struct hda_dev_t *hda, struct path_segment_t *seg)
     }
 
     hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, VERB_SET_POWER_STATE | 0), &qword);
-    tick_delay(10);
+    tick_delay(5);
 
     if(seg->type == WIDGET_PIN)
     {
         uint32_t ctrl;
 
         ctrl = hda_get_verb_response(hda, seg->codec, seg->node, VERB_GET_PIN_CONTROL);
-        ctrl |= 0x40;   // enable output
+
+        if(seg->is_input)
+        {
+            uint32_t pin_caps = hda_get_codec_param(hda, seg->codec, seg->node,
+                                                    WIDGET_PARAM_PIN_CAPS);
+            uint32_t vref = 0;
+
+            ctrl |= 0x20;       // enable input
+            ctrl &= ~0x40;      // disable output
+
+            if(pin_caps != 0xffffffff)
+            {
+                if(pin_caps & (1u << 10))       // 80% VREF supported
+                {
+                    vref = 0x5u;
+                }
+                else if(pin_caps & (1u << 9))   // 50% VREF supported
+                {
+                    vref = 0x4u;
+                }
+                else if(pin_caps & (1u << 8))   // Grounded VREF supported
+                {
+                    vref = 0x1u;
+                }
+            }
+
+            if(vref != 0)
+            {
+                ctrl = (ctrl & ~0x7u) | vref;
+            }
+        }
+        else
+        {
+            ctrl |= 0x40;       // enable output
+            ctrl &= ~0x20;      // disable input
+        }
 
         hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
-                                                VERB_SET_PIN_CONTROL | ctrl), 
-                                  &qword);
+                                                VERB_SET_PIN_CONTROL | ctrl), &qword);
 
+        // EAPD applies only to external amplifiers/speakers, but won't hurt to enable
         eapd_btl = hda_get_verb_response(hda, seg->codec, seg->node, VERB_GET_EAPD_BTL);
         eapd_btl |= 0x02;
         hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
-                                             VERB_SET_EAPD_BTL | eapd_btl), 
-                                  &qword);
+                                            VERB_SET_EAPD_BTL | eapd_btl), &qword);
 
+        // Unmute the Pin's capabilities
+        // Input pins often use input amps (0x7000), output pins use output amps (0xb000)
+        uint16_t amp_verb = seg->is_input ? 0x707f : 0xb07f;
         hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
-                                             VERB_SET_AMP_GAIN_MUTE | 0xb000),
-                                  &qword);
+                                            VERB_SET_AMP_GAIN_MUTE | amp_verb), &qword);
+    }
+    else if(seg->type == WIDGET_MIXER)
+    {
+        uint16_t amp_verb = seg->is_input ? 0x707f : 0xb07f;
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
+                                            VERB_SET_AMP_GAIN_MUTE | amp_verb), &qword);
     }
     else if(seg->type == WIDGET_OUTPUT)
     {
         hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
-                                             VERB_SET_AMP_GAIN_MUTE | 0xb000),
-                                  &qword);
+                                            VERB_SET_AMP_GAIN_MUTE | 0xb07f), &qword);
 
         hda_add_codec_output(hda, seg->codec, seg->node);
     }
+    else if(seg->type == WIDGET_INPUT)
+    {
+        // ADCs use Input Amplifiers (0x7000) to control recording volume
+        // Unmute it
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
+                                            VERB_SET_AMP_GAIN_MUTE | 0x707f), &qword);
+
+        hda_add_codec_input(hda, seg->codec, seg->node); 
+    }
     else if(seg->type == WIDGET_SELECTOR)
     {
-        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
-                                                VERB_SET_CONN_SELECT | seg->next_index), 
-                                  &qword);
+        uint32_t out_caps = hda_get_codec_param(hda, seg->codec, seg->node,
+                                                WIDGET_PARAM_OUT_AMP_CAPS);
 
         hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
-                                             VERB_SET_AMP_GAIN_MUTE | 0xb000 | 
-                                             (seg->next_index << 8)),
-                                  &qword);
+                                         VERB_SET_CONN_SELECT | seg->next_index), &qword);
+
+        if(out_caps != 0xffffffff && (((out_caps >> 8) & 0x7f) > 0))
+        {
+            uint8_t gain = hda_calc_default_gain(out_caps);
+            hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
+                                             VERB_SET_AMP_GAIN_MUTE | 0xb000 | gain), &qword);
+        }
+
+        uint16_t amp_dir = seg->is_input ? 0x7000 : 0xb000;
+
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
+                                         VERB_SET_AMP_GAIN_MUTE | amp_dir |
+                                         (seg->next_index << 8)), &qword);
+    }
+}
+
+
+static void deactivate_path(volatile struct hda_dev_t *hda, struct path_segment_t *seg)
+{
+    uint64_t qword;
+    uint32_t ctrl;
+
+    // We only modify the first segment in the chain (the physical Pin Complex)
+    if(seg->type == WIDGET_PIN)
+    {
+        ctrl = hda_get_verb_response(hda, seg->codec, seg->node, VERB_GET_PIN_CONTROL);
+
+        // Shut off the transmission circuits
+        // Deactivate Bit 6 (Out-Enable) and Bit 5 (In-Enable) 
+        ctrl &= ~(0x40 | 0x20); 
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, 
+                                         VERB_SET_PIN_CONTROL | ctrl), &qword);
+
+        // Mute the Amplifier
+        // Payload: 0xb080 -> Mute = 1, Gain Index = 0
+        hda_send_verb(hda, hda_make_verb(seg->codec, seg->node,
+                                         VERB_SET_AMP_GAIN_MUTE | 0xb080), &qword);
+
+        // Force the node into a low-power D3 state to conserve power
+        // hda_send_verb(hda, hda_make_verb(seg->codec, seg->node, VERB_SET_POWER_STATE | 3), &qword);
+    }
+    else if(seg->next)
+    {
+        deactivate_path(hda, seg->next);
+    }
+}
+
+
+static void deactivate_output_paths(volatile struct hda_dev_t *hda)
+{
+    int j;
+
+    for(j = 0; j < hda->headphone_count; j++)
+    {
+        deactivate_path(hda, hda->headphone_path[j]);
+    }
+
+    for(j = 0; j < hda->speaker_count; j++)
+    {
+        deactivate_path(hda, hda->speaker_path[j]);
+    }
+
+    for(j = 0; j < hda->lineout_count; j++)
+    {
+        deactivate_path(hda, hda->lineout_path[j]);
+    }
+}
+
+
+static void activate_output_path(volatile struct hda_dev_t *hda, int print_paths)
+{
+    if(hda->selected_output_path)
+    {
+        if(print_paths)
+        {
+            printk("hda: activating output path:\n");
+            print_path_segment(hda->selected_output_path, 1);
+        }
+
+        activate_path(hda, hda->selected_output_path);
+    }
+    else if(print_paths)
+    {
+        printk("hda: could not find an output path\n");
+    }
+}
+
+
+static void hda_select_output_path(volatile struct hda_dev_t *hda, int print_paths)
+{
+    int j;
+
+    hda->selected_output_path = NULL;
+
+    for(j = 0; j < hda->headphone_count; j++)
+    {
+        if(print_paths)
+        {
+            printk("hda: found headphone path:\n");
+            print_path_segment(hda->headphone_path[j], 1);
+        }
+
+        // if jack is connected, prioritise this output
+        if(hda_is_jack_plugged(hda, hda->headphone_path[j]))
+        {
+            hda->selected_output_path = hda->headphone_path[j];
+        }
+    }
+
+    for(j = 0; j < hda->speaker_count; j++)
+    {
+        if(print_paths)
+        {
+            printk("hda: found speaker path:\n");
+            print_path_segment(hda->speaker_path[j], 1);
+        }
+
+        if(!hda->selected_output_path)
+        {
+            hda->selected_output_path = hda->speaker_path[j];
+        }
+    }
+
+    for(j = 0; j < hda->lineout_count; j++)
+    {
+        if(print_paths)
+        {
+            printk("hda: found line out path:\n");
+            print_path_segment(hda->lineout_path[j], 1);
+        }
+
+        if(!hda->selected_output_path)
+        {
+            hda->selected_output_path = hda->lineout_path[j];
+        }
     }
 }
 
@@ -629,10 +1021,11 @@ static void hda_enum_widgets(struct hda_dev_t *hda, int codec)
 {
     uint64_t qword;
     uint32_t vendor, revision, subnodes, widgets;
-    int first_widget, widget_count;
+    int first_widget, widget_count, last_widget;
     int first_node, node_count, i, j;
-    int path_count = 0;
-    struct path_segment_t *chosen_path = NULL, *paths[32];
+    int in_path_count = 0;
+    struct path_segment_t *out_path;
+    struct path_segment_t *chosen_in_path = NULL, *in_paths[32];
 
     if((vendor = hda_get_codec_param(hda, codec, 0, 
                                      WIDGET_PARAM_VENDOR_ID)) == 0xffffffff)
@@ -661,6 +1054,7 @@ static void hda_enum_widgets(struct hda_dev_t *hda, int codec)
         widgets = hda_get_codec_param(hda, codec, i, WIDGET_PARAM_SUBNODE_COUNT);
         first_widget = (widgets >> 16) & 0xff;
         widget_count = (widgets & 0xff);
+        last_widget = first_widget + widget_count - 1;
 
         printk("hda: func group type 0x%x (codec %d, node %d) - widgets %d - %d\n", 
                (f & 0xff), codec, i, first_widget, first_widget + widget_count - 1);
@@ -672,7 +1066,7 @@ static void hda_enum_widgets(struct hda_dev_t *hda, int codec)
         }
 
         hda_send_verb(hda, hda_make_verb(codec, i, VERB_SET_POWER_STATE | 0), &qword);
-        tick_delay(10);
+        tick_delay(5);
 
         for(j = first_widget; j < first_widget + widget_count; j++)
         {
@@ -681,41 +1075,139 @@ static void hda_enum_widgets(struct hda_dev_t *hda, int codec)
 
             cap = hda_get_codec_param(hda, codec, j, WIDGET_PARAM_WIDGET_CAPS);
             type = ((cap >> 20) & 0xf);
+            //printk("hda_enum_widgets: cap 0x%x, type 0x%x\n", cap, type);
 
             // collect the paths of all pin widgets
             if(type == WIDGET_PIN)
             {
-                if((paths[path_count] = next_path_segment(hda, codec, j)))
+                if((out_path = next_path_segment(hda, codec, j, first_widget, last_widget, 0)))
+                //if((out_paths[out_path_count] = next_path_segment(hda, codec, j, 0)))
                 {
-                    path_count++;
+                    uint32_t config = hda_get_verb_response(hda, codec, j, VERB_GET_CONFIG_DEFAULT);
+                    //uint32_t config = out_path->pin_config;
+                    //printk("hda_enum_widgets: pin config 0x%x, conn 0x%x\n", config, CONF_PORT_CONN(config));
+
+                    if(CONF_PORT_CONN(config) == 0x1)   // no device connected
+                    {
+                        free_path_segments(out_path);
+                    }
+                    else
+                    {
+                        uint8_t dev_type = CONF_DEVICE(config);
+                        //uint8_t assoc = CONF_ASSOC(config);
+                        //uint8_t seq = CONF_SEQUENCE(config);
+                        //printk("hda_enum_widgets: pin dev_type 0x%x, seq 0x%x\n", dev_type, seq);
+
+                        if(dev_type == 0x2)         // headphones
+                        {
+                            if(hda->headphone_count >= HDA_MAX_HEADPHONES)
+                            {
+                                free_path_segments(out_path);
+                            }
+                            else
+                            {
+                                hda->headphone_path[hda->headphone_count++] = out_path;
+                            }
+                        }
+                        else if(dev_type == 0x1)    // speaker
+                        {
+                            if(hda->speaker_count >= HDA_MAX_SPEAKERS)
+                            {
+                                free_path_segments(out_path);
+                            }
+                            else
+                            {
+                                hda->speaker_path[hda->speaker_count++] = out_path;
+                            }
+                        }
+                        else if(dev_type == 0x0)    // line out
+                        {
+                            if(hda->lineout_count >= HDA_MAX_LINE_OUTS)
+                            {
+                                free_path_segments(out_path);
+                            }
+                            else
+                            {
+                                hda->lineout_path[hda->lineout_count++] = out_path;
+                            }
+                        }
+                        else
+                        {
+                            free_path_segments(out_path);
+                        }
+                    }
+                }
+            }
+            else if(type == WIDGET_INPUT)
+            {
+                if((in_paths[in_path_count] = next_path_segment(hda, codec, j, first_widget, last_widget, 1)))
+                {
+                    in_path_count++;
                 }
             }
         }
+    }
 
-        for(j = 0; j < path_count; j++)
+    for(j = 0; j < hda->headphone_count; j++)
+    {
+        // enable hot plugging detection
+        // use path index + 1 as a tag
+        hda_enable_jack_detection(hda, hda->headphone_path[j], j + 1);
+    }
+
+    hda_select_output_path(hda, 1);
+    deactivate_output_paths(hda);
+    activate_output_path(hda, 1);
+
+    int best_in_score = 0;
+
+    for(j = 0; j < in_path_count; j++)
+    {
+        struct path_segment_t *cur = in_paths[j];
+        int score = 0;
+
+        printk("hda: found input path:\n");
+        print_path_segment(in_paths[j], 1);
+
+        while(cur)
         {
-            printk("hda: found path:\n");
-            print_path_segment(paths[j], 1);
-
-            // find a path to the speaker pin
-            if(is_speaker_widget(paths[j]))
+            if(cur->type == WIDGET_PIN)
             {
-                chosen_path = paths[j];
+                uint8_t portconn = CONF_PORT_CONN(cur->pin_config);
+                uint8_t devtype = CONF_DEVICE(cur->pin_config);
+
+                if(portconn != 0x1 && (devtype == 0x8 || devtype == 0xa))
+                {
+                    // Prefer fixed/internal (2 or 3) over jack (0)
+                    score = (portconn == 0x2 || portconn == 0x3) ? 2 : 1;
+                }
             }
+            cur = cur->next;
+        }
+
+        if(score > best_in_score)
+        {
+            best_in_score = score;
+            chosen_in_path = in_paths[j];
         }
     }
 
-    if(chosen_path)
+    if(!chosen_in_path && in_path_count > 0)
     {
-        printk("hda: activating path:\n");
-        activate_path(hda, chosen_path);
+        chosen_in_path = in_paths[0];
     }
-    // QEmu does not have a speaker widget, but has a single pin path with
-    // a jack. Use this for output
-    else if(path_count == 1)
+
+    if(chosen_in_path)
     {
-        printk("hda: activating default path:\n");
-        activate_path(hda, paths[0]);
+        printk("hda: activating input path:\n");
+        print_path_segment(chosen_in_path, 1);
+        activate_path(hda, chosen_in_path);
+    }
+
+    // free temp memory
+    for(j = 0; j < in_path_count; j++)
+    {
+        free_path_segments(in_paths[j]);
     }
 }
 
@@ -723,8 +1215,7 @@ static void hda_enum_widgets(struct hda_dev_t *hda, int codec)
 int hda_init(struct pci_dev_t *pci)
 {
     struct hda_dev_t *hda;
-    //uint16_t cap;
-    uintptr_t bar0 /* , phys, virt */;
+    uintptr_t bar0;
     int timeout;
     uint32_t dword;
     uint16_t word, i;
@@ -742,21 +1233,7 @@ int hda_init(struct pci_dev_t *pci)
     
     printk("hda: found intel high definition audio (HDA) device\n");
     //printk("bar0 0x%x\n", pci->bar[0]);
-
-#define BAR0_OFFSET             0x10
-
-    // determine the size of the BAR
-    bar0 = pci->bar[0];
-    pci_config_write_long(pci, BAR0_OFFSET, 0xffffffff);
-    hda->iosize = pci_config_read_long(pci, BAR0_OFFSET);
-    hda->iosize &= ~0xf;    // mask the lower 4 bits
-    hda->iosize = (~(hda->iosize) & 0xffffffff) + 1;     // invert and add 1
-    pci_config_write_long(pci, BAR0_OFFSET, bar0);
-    bar0 = pci_config_read_long(pci, BAR0_OFFSET);
-    
-    printk("hda: BAR0 " _XPTR_ ", iosize " _XPTR_ "\n", bar0, hda->iosize);
-
-#undef BAR0_OFFSET
+    hda->iosize = pci_get_io_size(pci, 0);
 
     // check whether I/O is memory-mapped or normal I/O
     if((pci->bar[0] & 0x1))
@@ -767,7 +1244,8 @@ int hda_init(struct pci_dev_t *pci)
     else
     {
         // MMIO
-        bar0 = pci->bar[0] & ~0xf;
+        bar0 = pci_get_bar_addr(pci, 0);
+        bar0 &= ~0xf;
         hda->iobase = mmio_map(bar0, bar0 + hda->iosize);
         hda->mmio = 1;
     }
@@ -794,10 +1272,6 @@ int hda_init(struct pci_dev_t *pci)
 
     // register IRQ handler
     ksprintf(buf, 8, "hda%d", pci->unit);
-    /*
-    (void)start_kernel_task(buf, hda_task_func, hda, &hda->task,
-                                 KERNEL_TASK_ELEVATED_PRIORITY);
-    */
     pci_register_irq_handler(pci, hda_intr, buf);
 
     pci_enable_busmastering(pci);
@@ -1039,7 +1513,7 @@ int hda_init(struct pci_dev_t *pci)
     hda_set_volume(hda, 255, 1);
 
     printk("hda: done\n");
-    screen_refresh(NULL);
+    //screen_refresh(NULL);
     //for(;;);
 
     return 0;
@@ -1087,9 +1561,10 @@ int hda_intr(struct regs *r, void *arg)
     struct pci_dev_t *pci = arg;
     volatile struct hda_dev_t *hda = first_hda;
     struct hda_out_t *out;
-    uint32_t isr;
-    uint8_t sts;
-    //int unblock = 0;
+    struct hda_in_t *in;
+    volatile uint32_t isr;
+    volatile uint8_t sts;
+    int claimed = 0;
 
     while(hda)
     {
@@ -1103,28 +1578,48 @@ int hda_intr(struct regs *r, void *arg)
 
     if(!hda)
     {
-        printk("hda_intr: not from here\n");
-        return 0;
-    }
-
-    isr = hda_inl(REG_INTSTS);
-
-    if(isr == 0)
-    {
-        printk("hda_intr: isr 0\n");
+        //printk("hda_intr: not from here\n");
         return 0;
     }
 
     sts = hda_inb(REG_RIRBSTS);
 
-    if(sts & 0x4)
+    if(sts & 0x5)
     {
-        printk("hda: RIRB overrun\n");
-    }
+        // check for unsolicited responses
+        uint16_t rp1 = hda_inw(REG_RIRBWP);
+        // loop from last read pointer up to rp1
+        uint64_t raw_response = hda->rirb[(rp1) % hda->nrirb];
 
-    // clear the overrun and IRQ flags
-    sts |= 0x5;
-    hda_outb(REG_RIRBSTS, sts);
+        /*
+         * HDA Spec Section 4.4.2: Unsolicited Response Format
+         * Bit 63: Response Type (1 = Unsolicited Response)
+         * Bits 61:56: Tag value assigned by software
+         */
+        if((raw_response & (1ULL << 63)) != 0) 
+        {
+            uint8_t fired_tag = (raw_response >> 56) & 0x3F;
+            //printk("hda_intr: fired_tag 0x%x\n", fired_tag);
+
+            if(fired_tag < hda->headphone_count) 
+            {
+                hda_select_output_path(hda, 0);
+                deactivate_output_paths(hda);
+                activate_output_path(hda, 0);
+            }
+        }
+
+        /*
+        if(sts & 0x4)
+        {
+            printk("hda: RIRB overrun\n");
+        }
+        */
+
+        // clear the overrun and IRQ flags
+        hda_outb(REG_RIRBSTS, sts | 0x5);
+        claimed = 1;
+    }
 
     out = hda->out;
 
@@ -1164,12 +1659,42 @@ int hda_intr(struct regs *r, void *arg)
         }
         
         hda_outb(out->base_port + REG_OFFSET_OUT_STS, outsts);
+        claimed = 1;
         out = out->next;
     }
-    
-    hda_outl(REG_INTSTS, isr);
 
-    return 1;
+    in = hda->in;
+
+    while(in)
+    {
+        uint8_t insts = hda_inb(in->base_port + REG_OFFSET_OUT_STS);
+
+        if(insts == 0)
+        {
+            in = in->next;
+            continue;
+        }
+
+        // buffer completed?
+        if(insts & 0x4)
+        {
+            volatile uint32_t new_linkpos = hda_inl(in->base_port + REG_OFFSET_OUT_LPIB);
+            in->last_linkpos = new_linkpos;
+        }
+
+        hda_outb(in->base_port + REG_OFFSET_OUT_STS, insts);
+        claimed = 1;
+        in = in->next;
+    }
+
+    isr = hda_inl(REG_INTSTS);
+
+    if(isr != 0)
+    {
+        hda_outl(REG_INTSTS, isr);
+    }
+
+    return claimed;
 }
 
 
@@ -1192,7 +1717,7 @@ static void wait_for_buffer(struct hda_dev_t *hda, uint32_t bufindex)
         //__asm__ __volatile__("pause":::);
         set_task_waking_signal(this_core->cur_task, 0);
         __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
-        block_task_timeout(this_core->cur_task, 5);
+        block_task_timeout(this_core->cur_task, 1);
 
         playing = (hda->flags & HDA_FLAG_PLAYING);
     }
@@ -1254,6 +1779,76 @@ ssize_t hda_write_buf(struct hda_dev_t *hda, char *buf, size_t len)
 }
 
 
+static void wait_for_input_buffer(struct hda_dev_t *hda, uint32_t bufindex)
+{
+    volatile int recording = (hda->flags & HDA_FLAG_RECORDING);
+    uint32_t read_bufindex;
+
+    while(recording)
+    {
+        hda->in->last_linkpos = hda_inl(hda->in->base_port + REG_OFFSET_OUT_LPIB);
+        read_bufindex = hda->in->last_linkpos / BDL_BUFSZ;
+
+        if(read_bufindex != bufindex)
+        {
+            return;
+        }
+
+        set_task_waking_signal(this_core->cur_task, 0);
+        __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
+        block_task_timeout(this_core->cur_task, 1);
+
+        recording = (hda->flags & HDA_FLAG_RECORDING);
+    }
+}
+
+
+ssize_t hda_read_buf(struct hda_dev_t *hda, char *buf, size_t len)
+{
+    size_t remaining = len;
+    size_t toread;
+    size_t bufoff;
+    char *dest = buf;
+    char *src;
+    long bufindex;
+
+    if(!(hda->flags & HDA_FLAG_RECORDING))
+    {
+        hda_capture_stop(hda, 1);
+    }
+
+    while(remaining > 0)
+    {
+        bufoff = hda->in->bufpos % BDL_BUFSZ;
+        toread = MIN(remaining, BDL_BUFSZ - bufoff);
+        bufindex = hda->in->bufpos / BDL_BUFSZ;
+
+        wait_for_input_buffer(hda, bufindex);
+
+        if(bufindex >= BDL_ENTRIES)
+        {
+            return (len - remaining) > 0 ? (len - remaining) : (size_t)-EAGAIN;
+        }
+
+        src = (char *)(hda->in->vbdl[bufindex] + bufoff);
+        A_memcpy(dest, src, toread);
+
+        dest += toread;
+        remaining -= toread;
+        hda->in->bufpos += toread;
+
+        if(hda->in->bufpos >= (BDL_BUFSZ * BDL_ENTRIES))
+        {
+            hda->in->bufpos = 0;
+        }
+    }
+
+    hda->bytes_recorded += len;
+
+    return len;
+}
+
+
 /*
  * Set HDA device volume.
  */
@@ -1274,14 +1869,16 @@ void hda_set_volume(struct hda_dev_t *hda, uint8_t vol, int overwrite)
         else
         {
             // scale to the gain steps
-            if(hda->out->amp_gain_steps)
+            uint8_t steps = out->amp_gain_steps ? out->amp_gain_steps : 127;
+
+            rvol = (vol * steps) / 255;
+
+            if(rvol > steps)
             {
-                rvol = vol * hda->out->amp_gain_steps / 255;
+                rvol = steps;
             }
-            else
-            {
-                rvol = vol * 127 / 255;
-            }
+
+            rvol &= 0x7f;       // ensure mute bit (bit 7) is clear
 
             hda->flags &= ~HDA_FLAG_MUTED;
             //printk("rvol %x, vol %x, steps %x\n", rvol, vol, hda->out->amp_gain_steps);
@@ -1336,7 +1933,7 @@ int hda_set_channels(struct hda_dev_t *hda, int nchan)
                 hda_set_output_format(hda, out);
             }
         }
-        
+
         out = out->next;
     }
 
@@ -1345,11 +1942,51 @@ int hda_set_channels(struct hda_dev_t *hda, int nchan)
 
 
 /*
- * Set HDA device output sample rate.
+ * Set HDA device input channels.
+ */
+int hda_in_set_channels(struct hda_dev_t *hda, int nchan)
+{
+    struct hda_in_t *in = hda->in;
+
+    // nothing to do
+    if(nchan == 0)
+    {
+        return 0;
+    }
+
+    // channels can be 1-16
+    if(nchan > 16)
+    {
+        return -EINVAL;
+    }
+
+    while(in)
+    {
+        // only change settings if needed
+        if(in->nchan != nchan)
+        {
+            in->nchan = nchan;
+
+            if(!(hda->flags & HDA_FLAG_DUMMY))
+            {
+                hda_set_input_format(hda, in);
+            }
+        }
+
+        in = in->next;
+    }
+
+    return 0;
+}
+
+
+/*
+ * Set HDA device input & output sample rate.
  */
 int hda_set_sample_rate(struct hda_dev_t *hda, unsigned int sample_rate)
 {
     struct hda_out_t *out = hda->out;
+    struct hda_in_t *in = hda->in;
 
     switch(sample_rate)
     {
@@ -1436,16 +2073,33 @@ int hda_set_sample_rate(struct hda_dev_t *hda, unsigned int sample_rate)
         out = out->next;
     }
 
+    while(in)
+    {
+        // only change settings if needed
+        if(in->sample_rate != sample_rate)
+        {
+            in->sample_rate = sample_rate;
+
+            if(!(hda->flags & HDA_FLAG_DUMMY))
+            {
+                hda_set_input_format(hda, in);
+            }
+        }
+
+        in = in->next;
+    }
+
     return 0;
 }
 
 
 /*
- * Set HDA device output bits per sample.
+ * Set HDA device input & output bits per sample.
  */
 int hda_set_bits_per_sample(struct hda_dev_t *hda, int bits)
 {
     struct hda_out_t *out = hda->out;
+    struct hda_in_t *in = hda->in;
 
     switch(bits)
     {
@@ -1492,6 +2146,22 @@ int hda_set_bits_per_sample(struct hda_dev_t *hda, int bits)
         out = out->next;
     }
 
+    while(in)
+    {
+        // only change settings if needed
+        if(in->sample_format != bits)
+        {
+            in->sample_format = bits;
+
+            if(!(hda->flags & HDA_FLAG_DUMMY))
+            {
+                hda_set_input_format(hda, in);
+            }
+        }
+        
+        in = in->next;
+    }
+
     return 0;
 }
 
@@ -1522,19 +2192,9 @@ int hda_set_blksz(struct hda_dev_t *hda, unsigned int blksz)
 }
 
 
-/*
- * Get HDA device output sample rate.
- */
-unsigned int hda_get_sample_rate(struct hda_dev_t *hda)
+static inline unsigned int __sample_rate(uint32_t sample_rate)
 {
-    struct hda_out_t *out = hda->out;
-
-    if(!out)
-    {
-        return 0;
-    }
-
-    switch(out->sample_rate)
+    switch(sample_rate)
     {
         case SR_48_KHZ:     // 48 kHz
             return 48000;
@@ -1588,18 +2248,27 @@ unsigned int hda_get_sample_rate(struct hda_dev_t *hda)
 
 
 /*
- * Get HDA device output bits per sample.
+ * Get HDA device input & output sample rate.
  */
-int hda_get_bits_per_sample(struct hda_dev_t *hda)
+unsigned int hda_get_sample_rate(struct hda_dev_t *hda)
 {
-    struct hda_out_t *out = hda->out;
-
-    if(!out)
+    if(!hda->out)
     {
-        return 0;
+        if(!hda->in)
+        {
+            return 0;
+        }
+
+        return __sample_rate(hda->in->sample_rate);
     }
 
-    switch(out->sample_format)
+    return __sample_rate(hda->out->sample_rate);
+}
+
+
+static inline int __bits_per_sample(int sample_format)
+{
+    switch(sample_format)
     {
         case BITS_8:
             return 8;
@@ -1619,6 +2288,25 @@ int hda_get_bits_per_sample(struct hda_dev_t *hda)
         default:
             return 0;
     }
+}
+
+
+/*
+ * Get HDA device input & output bits per sample.
+ */
+int hda_get_bits_per_sample(struct hda_dev_t *hda)
+{
+    if(!hda->out)
+    {
+        if(!hda->in)
+        {
+            return 0;
+        }
+
+        return __bits_per_sample(hda->in->sample_format);
+    }
+
+    return __bits_per_sample(hda->out->sample_format);
 }
 
 
@@ -1680,6 +2368,63 @@ int hda_play_stop(volatile struct hda_dev_t *hda, int cmd)
 }
 
 
+/*
+ * Start/stop HDA device input.
+ */
+int hda_capture_stop(volatile struct hda_dev_t *hda, int cmd)
+{
+    struct hda_in_t *in = hda->in;
+    uint16_t ctl = 0;
+
+    if(hda->flags & HDA_FLAG_DUMMY)
+    {
+        if(cmd)
+        {
+            hda->flags |= HDA_FLAG_RECORDING;
+        }
+        else
+        {
+            hda->flags &= ~HDA_FLAG_RECORDING;
+        }
+
+        return 0;
+    }
+
+    if(cmd)
+    {
+        ctl = 0x1e;
+    }
+    else
+    {
+        ctl = 0x1c;
+    }
+
+    while(in)
+    {
+        hda_outw(in->base_port + REG_OFFSET_OUT_CTLL, ctl);
+
+        if(!cmd)
+        {
+            in->bufpos = 0;
+        }
+
+        in = in->next;
+    }
+
+    if(cmd)
+    {
+        hda->flags |= HDA_FLAG_RECORDING;
+    }
+    else
+    {
+        hda->flags &= ~HDA_FLAG_RECORDING;
+        hda->bytes_recorded = 0;
+    }
+
+    return 0;
+}
+
+
 dev_t create_dummy_hda(void)
 {
     struct hda_dev_t *hda;
@@ -1717,6 +2462,12 @@ dev_t create_dummy_hda(void)
     hda->out->sample_rate = 48000;
     hda->out->sample_format = BITS_16;
     hda->out->next = NULL;
+
+    hda->in = &dummy_in;
+    hda->in->nchan = 2;
+    hda->in->sample_rate = 48000;
+    hda->in->sample_format = BITS_16;
+    hda->in->next = NULL;
 
     return devid;
 }

@@ -296,13 +296,9 @@ void ps2_init(void)
     ps2_kbd_write(2);
 
     // set lock keys and led lights
-    _numlock = 0;
-    _scrolllock = 0;
-    _capslock = 0;
+    // this also sets shift, ctrl, and alt keys
+    _ps2_mods = 0;
     //kbd_set_leds(0, 0, 0);
-
-    // shift, ctrl, and alt keys
-    _shift = _alt = _ctrl = 0;
     
     // configure mouse
     _mouse_id = 0;

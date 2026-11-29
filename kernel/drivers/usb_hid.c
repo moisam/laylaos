@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 /*
@@ -55,6 +56,8 @@
 #include <kernel/kbd.h>
 #include <kernel/kqueue.h>
 #include <kernel/keycodes.h>
+#include <kernel/vbox.h>
+#include <gui/vbe.h>
 #include <mm/kheap.h>
 
 //volatile struct task_t *hid_task;
@@ -158,6 +161,8 @@ static void usb_handle_mouse_report(struct usb_hid_dev_t *hid)
     struct usage_val_t usage;
     mouse_buttons_t buttons;
     char *buf = (char *)hid->buf;
+    int raw_x, raw_y;
+    int current_screen_x, current_screen_y;
     volatile int i, j;
     volatile int dx, dy, hw, vw;
     int b = 0;
@@ -177,9 +182,51 @@ static void usb_handle_mouse_report(struct usb_hid_dev_t *hid)
         buf++;
     }
 
-    // get dx and dy
-    dx = get_item_data(buf, hid->report_item_x);
-    dy = -get_item_data(buf, hid->report_item_y);
+    // get raw x and y
+    raw_x = get_item_data(buf, hid->report_item_x);
+    raw_y = get_item_data(buf, hid->report_item_y);
+
+    // convert absolute coordinates to relative movement
+    if(!(hid->report_item_x->flags & HID_REPORT_ITEM_IS_RELATIVE))
+    {
+        if(hid->report_item_x->max > 0 && vbe_framebuffer.width > 0)
+        {
+            current_screen_x = (raw_x * vbe_framebuffer.width) / hid->report_item_x->max;
+        }
+        else
+        {
+            current_screen_x = raw_x;
+        }
+
+        dx = current_screen_x - hid->mouse_x;
+        hid->mouse_x = current_screen_x;
+    }
+    else
+    {
+        dx = raw_x;
+    }
+
+    if(!(hid->report_item_y->flags & HID_REPORT_ITEM_IS_RELATIVE))
+    {
+        if(hid->report_item_y->max > 0 && vbe_framebuffer.height > 0)
+        {
+            current_screen_y = (raw_y * vbe_framebuffer.height) / hid->report_item_y->max;
+        }
+        else
+        {
+            current_screen_y = raw_y;
+        }
+
+        dy = hid->mouse_y - current_screen_y;
+        hid->mouse_y = current_screen_y;
+    }
+    else
+    {
+        dy = -raw_y;
+    }
+
+    //printk("usb_handle_mouse_report: hid->mouse_x %d, dx %d\n", hid->mouse_x, dx);
+    //printk("usb_handle_mouse_report: hid->mouse_y %d, dy %d\n", hid->mouse_y, dy);
 
     // get button states
     for(i = 0; i < hid->report_button_count; i++)
@@ -327,23 +374,27 @@ static void usb_handle_kbd_input(void *__hid)
     */
 
 #define BRK                     (KEYCODE_BREAK_MASK << 8)
+#define MODS                    ((uint16_t)hid->mods << 8)
 
 #define BUFBIT(buf, bit)        (buf[0] & (1 << bit))
 
-#define PROCESS_MODIFIER(bit, code)                             \
+#define PROCESS_MODIFIER(bit, code, ps2index)                   \
     if(BUFBIT(hid->buf, bit) != BUFBIT(hid->last_packet, bit)) {\
-        kbdbuf_enqueue(&kbd_queue, code | (BUFBIT(hid->buf, bit) ? 0 : BRK));\
+        int isbrk = BUFBIT(hid->buf, bit);                      \
+        if(isbrk) hid->mods &= ~(1 << ps2index);                \
+        else      hid->mods |= (1 << ps2index);                 \
+        kbdbuf_enqueue(&kbd_queue, code | (isbrk ? 0 : BRK) | MODS);\
         unblock = 1;                                            \
     }
 
     // process CTRL, ALT, SHIFT
     // TODO: process the GUI/Windows keys
-    PROCESS_MODIFIER(0, KEYCODE_LCTRL);
-    PROCESS_MODIFIER(1, KEYCODE_LSHIFT);
-    PROCESS_MODIFIER(2, KEYCODE_LALT);
-    PROCESS_MODIFIER(4, KEYCODE_RCTRL);
-    PROCESS_MODIFIER(5, KEYCODE_RSHIFT);
-    PROCESS_MODIFIER(6, KEYCODE_RALT);
+    PROCESS_MODIFIER(0, KEYCODE_LCTRL, PS2_KBD_MOD_CTRL);
+    PROCESS_MODIFIER(1, KEYCODE_LSHIFT, PS2_KBD_MOD_SHIFT);
+    PROCESS_MODIFIER(2, KEYCODE_LALT, PS2_KBD_MOD_ALT);
+    PROCESS_MODIFIER(4, KEYCODE_RCTRL, PS2_KBD_MOD_CTRL);
+    PROCESS_MODIFIER(5, KEYCODE_RSHIFT, PS2_KBD_MOD_SHIFT);
+    PROCESS_MODIFIER(6, KEYCODE_RALT, PS2_KBD_MOD_ALT);
 
 #undef PROCESS_MODIFIER
 #undef BUFBIT
@@ -370,26 +421,29 @@ static void usb_handle_kbd_input(void *__hid)
                     // switch LEDs if needed
                     case KEYCODE_NUM:
                         toggle_led(hid, 0);
-                        kbdbuf_enqueue(&kbd_queue, KEYCODE_NUM);
+                        hid->mods ^= (1 << PS2_KBD_MOD_NUM);
+                        kbdbuf_enqueue(&kbd_queue, KEYCODE_NUM | MODS);
                         DONE();
                         break;
 
                     case KEYCODE_CAPS:
                         toggle_led(hid, 1);
-                        kbdbuf_enqueue(&kbd_queue, KEYCODE_CAPS);
+                        hid->mods ^= (1 << PS2_KBD_MOD_CAPS);
+                        kbdbuf_enqueue(&kbd_queue, KEYCODE_CAPS | MODS);
                         DONE();
                         break;
 
                     case KEYCODE_SCROLL:
                         toggle_led(hid, 2);
-                        kbdbuf_enqueue(&kbd_queue, KEYCODE_SCROLL);
+                        hid->mods ^= (1 << PS2_KBD_MOD_SCROLL);
+                        kbdbuf_enqueue(&kbd_queue, KEYCODE_SCROLL | MODS);
                         DONE();
                         break;
 
                     default:
                         if(usb_keycodes[key])
                         {
-                            kbdbuf_enqueue(&kbd_queue, usb_keycodes[key]);
+                            kbdbuf_enqueue(&kbd_queue, usb_keycodes[key] | MODS);
                             DONE();
                         }
                         break;
@@ -421,17 +475,17 @@ static void usb_handle_kbd_input(void *__hid)
             switch(usb_keycodes[key])
             {
                 case KEYCODE_NUM:
-                    kbdbuf_enqueue(&kbd_queue, KEYCODE_NUM | BRK);
+                    kbdbuf_enqueue(&kbd_queue, KEYCODE_NUM | BRK | MODS);
                     unblock = 1;
                     break;
 
                 case KEYCODE_CAPS:
-                    kbdbuf_enqueue(&kbd_queue, KEYCODE_CAPS | BRK);
+                    kbdbuf_enqueue(&kbd_queue, KEYCODE_CAPS | BRK | MODS);
                     unblock = 1;
                     break;
 
                 case KEYCODE_SCROLL:
-                    kbdbuf_enqueue(&kbd_queue, KEYCODE_SCROLL | BRK);
+                    kbdbuf_enqueue(&kbd_queue, KEYCODE_SCROLL | BRK | MODS);
                     unblock = 1;
                     break;
 
@@ -439,14 +493,12 @@ static void usb_handle_kbd_input(void *__hid)
                     if(usb_keycodes[key])
                     {
                         unblock = 1;
-                        kbdbuf_enqueue(&kbd_queue, usb_keycodes[key] | BRK);
+                        kbdbuf_enqueue(&kbd_queue, usb_keycodes[key] | BRK | MODS);
                     }
                     break;
             }
         }
     }
-
-#undef BRK
 
     for(i = 0; i < 8; i++)
     {
@@ -457,13 +509,16 @@ static void usb_handle_kbd_input(void *__hid)
     if(hid->last_key_counter > 5 && usb_keycodes[hid->last_key_pressed])
     {
         unblock = 1;
-        kbdbuf_enqueue(&kbd_queue, usb_keycodes[hid->last_key_pressed]);
+        kbdbuf_enqueue(&kbd_queue, usb_keycodes[hid->last_key_pressed] | MODS);
     }
 
     if(unblock)
     {
         unblock_kernel_task(kbd_task);
     }
+
+#undef BRK
+#undef MODS
 }
 
 
@@ -540,6 +595,7 @@ static void __parse_collection(struct usb_hid_dev_t *hid, struct hid_collection_
     int i, maxcount;
 
     usage.val.ext = coll->usage;
+    //printk("__parse_collection: idpage.page 0x%x, idpage.id 0x%x\n", usage.val.idpage.page, usage.val.idpage.id);
 
     if(usage.val.idpage.page == HID_USAGE_PAGE_GENDESK &&
        (usage.val.idpage.id == HID_UID_GENDESK_POINTER ||
@@ -547,6 +603,7 @@ static void __parse_collection(struct usb_hid_dev_t *hid, struct hid_collection_
     {
         // found a mouse
         maxcount = count_reports_of_type(hid, HID_REPORT_INPUT);
+        //printk("__parse_collection: maxcount %d\n", maxcount);
 
         if(!maxcount)
         {
@@ -564,7 +621,7 @@ static void __parse_collection(struct usb_hid_dev_t *hid, struct hid_collection_
             item = report_item_of_type(reps[i], HID_USAGE_PAGE_GENDESK, HID_UID_GENDESK_X);
             //printk("x ? %s, flags 0x%x\n", item ? "yes" : "no", item ? item->flags : 0);
 
-            if(!item || !(item->flags & HID_REPORT_ITEM_IS_RELATIVE))
+            if(!item /* || !(item->flags & HID_REPORT_ITEM_IS_RELATIVE) */)
             {
                 continue;
             }
@@ -575,7 +632,7 @@ static void __parse_collection(struct usb_hid_dev_t *hid, struct hid_collection_
             item = report_item_of_type(reps[i], HID_USAGE_PAGE_GENDESK, HID_UID_GENDESK_Y);
             //printk("y ? %s, flags 0x%x\n", item ? "yes" : "no", item ? item->flags : 0);
 
-            if(!item || !(item->flags & HID_REPORT_ITEM_IS_RELATIVE))
+            if(!item /* || !(item->flags & HID_REPORT_ITEM_IS_RELATIVE) */)
             {
                 hid->report_item_x = NULL;
                 continue;
@@ -618,6 +675,19 @@ static void __parse_collection(struct usb_hid_dev_t *hid, struct hid_collection_
                 hid->report_button_count,
                 hid->report_item_horizpan ? ", horizontal pan " : " ",
                 hid->report_item_wheel ? " " : " no ");
+
+        if(hid->report_button_count > 0)
+        {
+            hid->flags |= HID_FLAG_IS_MOUSE;
+
+            // init mouse position so we can convert absolute movement to relative
+            // mouse position later on
+            if(vbe_framebuffer.width && vbe_framebuffer.height)
+            {
+                hid->mouse_x = vbe_framebuffer.width / 2;
+                hid->mouse_y = vbe_framebuffer.height / 2;
+            }
+        }
     }
 }
 
@@ -921,7 +991,7 @@ static void report_add_main_item(struct hid_report_t *rep,
     {
         if(i >= HID_MAX_REPORT_USAGES)
         {
-            printk("usb-hid: report with too many usages\n");
+            printk("usb-hid: report with too many usages (%u, %u)\n", i, HID_MAX_REPORT_USAGES);
             break;
         }
 
@@ -979,7 +1049,7 @@ static int parse_report_descriptor(struct usb_hid_dev_t *hid, uint8_t *desc, siz
 {
     struct global_state_t globst;
     struct local_state_t locst;
-    struct usage_val_t usage_stack[HID_MAX_REPORT_USAGES];
+    struct usage_val_t *usage_stack;
     struct hid_collection_t *root, *curcoll;
     int usage_stack_cnt = 0;
     uint8_t *p, *p2, tag;
@@ -990,8 +1060,14 @@ static int parse_report_descriptor(struct usb_hid_dev_t *hid, uint8_t *desc, siz
     A_memset(&globst, 0, sizeof(struct global_state_t));
     A_memset(&locst, 0, sizeof(struct local_state_t));
 
+    if(!(usage_stack = kmalloc(sizeof(struct usage_val_t) * HID_MAX_REPORT_USAGES)))
+    {
+        return -ENOMEM;
+    }
+
     if(!(root = create_hid_collection(NULL, &locst, COLL_TYPE_LOG)))
     {
+        kfree(usage_stack);
         return -ENOMEM;
     }
 
@@ -1213,7 +1289,8 @@ static int parse_report_descriptor(struct usb_hid_dev_t *hid, uint8_t *desc, siz
 
                     if(usage_stack_cnt >= HID_MAX_REPORT_USAGES)
                     {
-                        printk("usb-hid: too many usages\n");
+                        printk("usb-hid: too many usages (%u, %u)\n", 
+                                usage_stack_cnt, HID_MAX_REPORT_USAGES);
                         break;
                     }
 
@@ -1242,7 +1319,8 @@ static int parse_report_descriptor(struct usb_hid_dev_t *hid, uint8_t *desc, siz
                         {
                             if(usage_stack_cnt >= HID_MAX_REPORT_USAGES)
                             {
-                                printk("usb-hid: too many usages\n");
+                                printk("usb-hid: too many usages (%u, %u)\n", 
+                                        usage_stack_cnt, HID_MAX_REPORT_USAGES);
                                 break;
                             }
 
@@ -1313,6 +1391,8 @@ static int parse_report_descriptor(struct usb_hid_dev_t *hid, uint8_t *desc, siz
         kfree((void *)st);
         st = next;
     }
+
+    kfree(usage_stack);
 
     //free_collection(root);
     hid->rootcoll = root;
@@ -1470,16 +1550,22 @@ int init_hid(struct usb_interface_t *iface)
 
     //printk("proto %d\n", iface->desc.protocol);
 
-    if(iface->desc.protocol == 2)       // mouse
+    if(iface->desc.protocol == 2)
     {
-        if(hid_get_report_descriptor(hid) < 0)
-        {
-            printk("usb-hid: failed to read report descriptor\n");
-        }
-        else
-        {
-            parse_collection(hid, hid->rootcoll);
-        }
+        hid->flags |= HID_FLAG_IS_MOUSE;
+    }
+    else if(iface->desc.protocol == 1)
+    {
+        hid->flags |= HID_FLAG_IS_KBD;
+    }
+
+    if(hid_get_report_descriptor(hid) < 0)
+    {
+        printk("usb-hid: failed to read report descriptor\n");
+    }
+    else
+    {
+        parse_collection(hid, hid->rootcoll);
     }
 
     // set protocol (0=boot; 1=report)
@@ -1513,7 +1599,7 @@ int init_hid(struct usb_interface_t *iface)
     hid_list.next = hid;
     elevated_priority_unlock(&usb_hid_tablock);
 
-    if(iface->desc.protocol == 1)       // keyboard
+    if(hid->flags & HID_FLAG_IS_KBD)
     {
         printk("usb-hid: scheduling interrupt transfer for USB %s\n", "keyboard");
         usb_schedule_inttransfer(iface->usb, 
@@ -1522,7 +1608,7 @@ int init_hid(struct usb_interface_t *iface)
                                  usb_handle_kbd_input, hid,
                                  endpoint->interval ? endpoint->interval : 10);
     }
-    else if(iface->desc.protocol == 2)  // mouse
+    else if(hid->flags & HID_FLAG_IS_MOUSE)
     {
         printk("usb-hid: scheduling interrupt transfer for USB %s\n", "mouse");
         usb_schedule_inttransfer(iface->usb, 
@@ -1530,6 +1616,9 @@ int init_hid(struct usb_interface_t *iface)
                                  &hid->transfer, hid->buf, hid->bufbytes,
                                  usb_handle_mouse_input, hid,
                                  endpoint->interval ? endpoint->interval : 10);
+
+        // ensure we don't get doubled up events under VirtualBox
+        disable_vbox_mouse = 1;
     }
     else
     {
@@ -1537,6 +1626,8 @@ int init_hid(struct usb_interface_t *iface)
     }
 
     printk("usb-hid: finished intializing HID device\n");
+    //screen_refresh(NULL);
+    //for(;;);
 
     return 0;
 }

@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2025 (c)
+ *    Copyright 2025, 2026 (c)
  * 
  *    file: usb_hub.c
  *    This file is part of LaylaOS.
@@ -28,7 +28,10 @@
  *    - usb_hid.c   => functions to handle Human Interaction Devices (HID)
  *    - usb_hub.c   => functions to handle USB hubs
  *    - usb_ioctl.c => functions to handle ioctl() calls
+ *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
+ *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG

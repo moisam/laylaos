@@ -97,26 +97,13 @@ long ata_strategy(struct disk_req_t *req)
  */
 void select_drive(struct ata_dev_s *dev)
 {
-    static uint16_t last_base = 0;
-    // avoid 0 & 1 the default slavebit values in Initialization
-    static unsigned int last_slavebit = -1;
     unsigned int slavebit = MS(dev);
 
-    /* if this is not the last drive selected, select it */
-    if(last_base != dev->base || last_slavebit != slavebit)
-    {
-        last_base = dev->base;
-        last_slavebit = slavebit;
+    //drive select
+    outb(dev->base + ATA_REG_DRVHD, (slavebit << 4));
 
-        //drive select
-        outb(dev->base + ATA_REG_DRVHD, (slavebit << 4));
-  
-        //delay for 400 nanoseconds
-        for(int i = 0; i < 4; i++)
-        {
-            inb(dev->ctrl + ATA_REG_ALT_STATUS);
-        }
-    }
+    //delay for 400 nanoseconds
+    ata_delay(dev->ctrl + ATA_REG_ALT_STATUS);
 }
 
 
@@ -832,6 +819,9 @@ long atapi_read_packet(struct ata_dev_s *dev,
     long res;
     size_t left = bufsz;
 
+    // make sure interrupts (nIEN=0) are enabled on this channel
+    outb(dev->ctrl + ATA_REG_CONTROL, 0x00);
+
     if(ata_wait_busy(dev) != 0)
     {
         return -EBUSY;
@@ -856,18 +846,28 @@ long atapi_read_packet(struct ata_dev_s *dev,
     outb(dev->base + ATA_REG_TRACKMSB, (unsigned char)(bufsz >> 8));
     outb(dev->base + ATA_REG_DRVHD, MS(dev) << 4);
 
+    ata_delay(dev->ctrl + ATA_REG_ALT_STATUS);
+
+    if((res = ata_wait_busy(dev)) != 0)
+    {
+        return res;
+    }
+
     // send packet command
     outb(dev->base + ATA_REG_COMMAND, ATA_CMD_PACKET);
+    ata_delay(dev->ctrl + ATA_REG_ALT_STATUS);
 
-    // wait for drive to be ready
-    if((res = ata_wait(dev, ATA_SR_DRDY, TIMEOUT_DRDY)) != 0)
+    // wait for drive to clear BSY and assert DRQ for the command packet
+    if((res = ata_wait(dev, ATA_SR_DRQ, TIMEOUT_DRQ)) != 0)
     {
-        KDEBUG("atapi_read_packet: 2 res %d\n", res);
+        KDEBUG("atapi_read_packet: DRQ wait failed res=%d status=0x%x\n",
+               res, inb(dev->base + ATA_REG_ALT_STATUS));
         return res;
     }
     
     // send packet data
     outsw(dev->base + ATA_REG_DATA, packet, packetsz / 2);
+    ata_delay(dev->ctrl + ATA_REG_ALT_STATUS);
 
     //receive data
     while(left)

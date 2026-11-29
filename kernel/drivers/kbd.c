@@ -49,27 +49,18 @@ struct kqueue_t kbd_queue;
 volatile struct task_t *kbd_task = NULL;
 volatile struct kernel_mutex_t kbd_lock = { 0, };
 
-
-
-/*
- * Code adopted from BrokenThorn OS dev tutorial:
- *    http://www.brokenthorn.com/Resources/OSDev18.html
- */
-
-// lock keys
-volatile int _numlock, _scrolllock, _capslock;
-
-// shift, alt, and ctrl keys current state
-volatile int _shift, _alt, _ctrl;
+// modifier keys, indexed by PS2_KBD_MOD_* macros in kbd.h
+volatile uint8_t _ps2_mods;
 
 extern char xt_keycodes[];
 extern char xt_esc_keycodes[];
+
 
 static inline
 void scancode_to_keycode(int scancode, int ext)
 {
     // test if this is a break code (Original XT Scan Code Set specific)
-    volatile int brk = (scancode & 0x80 /* KEYCODE_BREAK_MASK */) << 8;
+    volatile int brk = (scancode & 0x80) << 8;
     char code;
     
     scancode &= ~KEYCODE_BREAK_MASK;
@@ -81,7 +72,81 @@ void scancode_to_keycode(int scancode, int ext)
         return;
     }
 
-    kbdbuf_enqueue(&kbd_queue, code | brk);
+#define LSTATE(bit)             (_ps2_mods & (1 << (PS2_KBD_MOD_ ## bit)))
+
+    /*
+     * Handle LED switching and modifiers here. We used to do this in the
+     * process_key() call below, but now that we support USB keyboards
+     * we cannot do this anymore, as USB keyboards handle their
+     * own LED logic and modifier key states.
+     */
+    switch(code & 0xff)
+    {
+        case KEYCODE_CAPS:
+            if(!brk)
+            {
+                kbd_set_leds(LSTATE(NUM), !LSTATE(CAPS), LSTATE(SCROLL));
+                _ps2_mods ^= (1 << PS2_KBD_MOD_CAPS);
+            }
+            break;
+
+        case KEYCODE_NUM:
+            if(!brk)
+            {
+                kbd_set_leds(!LSTATE(NUM), LSTATE(CAPS), LSTATE(SCROLL));
+                _ps2_mods ^= (1 << PS2_KBD_MOD_NUM);
+            }
+            break;
+
+        case KEYCODE_SCROLL:
+            if(!brk)
+            {
+                kbd_set_leds(LSTATE(NUM), LSTATE(CAPS), !LSTATE(SCROLL));
+                _ps2_mods ^= (1 << PS2_KBD_MOD_SCROLL);
+            }
+            break;
+
+        case KEYCODE_LCTRL:
+        case KEYCODE_RCTRL:
+            if(brk)
+            {
+                _ps2_mods &= ~(1 << PS2_KBD_MOD_CTRL);
+            }
+            else
+            {
+                _ps2_mods |= (1 << PS2_KBD_MOD_CTRL);
+            }
+            break;
+
+        case KEYCODE_LSHIFT:
+        case KEYCODE_RSHIFT:
+            if(brk)
+            {
+                _ps2_mods &= ~(1 << PS2_KBD_MOD_SHIFT);
+            }
+            else
+            {
+                _ps2_mods |= (1 << PS2_KBD_MOD_SHIFT);
+            }
+            break;
+
+        case KEYCODE_LALT:
+        case KEYCODE_RALT:
+            if(brk)
+            {
+                _ps2_mods &= ~(1 << PS2_KBD_MOD_ALT);
+            }
+            else
+            {
+                _ps2_mods |= (1 << PS2_KBD_MOD_ALT);
+            }
+            break;
+    }
+
+    // we still need to enqueue the key as GUI needs to keep track of all keys
+    kbdbuf_enqueue(&kbd_queue, code | ((uint16_t)_ps2_mods << 8) | brk);
+
+#undef LSTATE
 }
 
 
@@ -129,39 +194,7 @@ void kbd_task_func(void *arg)
         while(!kbdbuf_is_empty(&kbd_queue))
         {
             code = kbdbuf_dequeue(&kbd_queue) & 0xffff;
-
-            /*
-             * Handle LED switching here. We used to do this in the
-             * process_key() call below, but now that we support USB keyboards
-             * we cannot do this anymore, as USB keyboards handle their
-             * own LED logic.
-             */
-            switch(code & 0xff)
-            {
-        		case KEYCODE_CAPS:
-        		    if(!(code & 0x8000))
-        		    {
-        				kbd_set_leds(_numlock, !_capslock, _scrolllock);
-        			}
-        			break;
-
-        		case KEYCODE_NUM:
-        		    if(!(code & 0x8000))
-        		    {
-        				kbd_set_leds(!_numlock, _capslock, _scrolllock);
-        			}
-        			break;
-
-        		case KEYCODE_SCROLL:
-        		    if(!(code & 0x8000))
-        		    {
-        				kbd_set_leds(_numlock, _capslock, !_scrolllock);
-        			}
-        			break;
-            }
-
             tty->process_key((struct tty_t *)tty, code);
-
             has_keys = 1;
         }
 

@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG
@@ -168,7 +169,7 @@ static unsigned int uhci_get_next_addr(void *__uhci)
     struct uhci_dev_t *uhci = __uhci;
     volatile unsigned int i, j;
 
-    for(i = 0; i < (MAX_DEV_PER_HC / sizeof(uint32_t)); i++)
+    for(i = 0; i < (MAX_DEV_PER_HC / 32); i++)
     {
         for(j = 0; j < 32; j++)
         {
@@ -629,7 +630,7 @@ static void uhci_wait_transfer(struct usb_transfer_t *transfer)
 {
     //struct uhci_dev_t *uhci = (struct uhci_dev_t *)transfer->dev->priv;
     volatile struct usb_transaction_t *usbtrans = transfer->trans_head;
-    volatile int timeout = 150000;
+    volatile int timeout = 15000000;
 
     while(timeout--)
     {
@@ -674,7 +675,7 @@ static void uhci_wait_transfer(struct usb_transfer_t *transfer)
         struct uhci_transaction_t *uhcitrans = usbtrans->data;
         transfer->success = (transfer->success && transaction_success(uhcitrans->tdvirt));
 
-        //printk("uhci_wait_transfer: usbtrans 0x%lx, td->dword1 0x%x, success %d\n", usbtrans, uhcitrans->tdvirt->dword1, transfer->success);
+        printk("uhci_wait_transfer: usbtrans 0x%lx, td->dword1 0x%x, success %d\n", usbtrans, uhcitrans->tdvirt->dword1, transfer->success);
 
         if(transfer->success)
         {
@@ -1015,8 +1016,6 @@ int uhci_install(struct pci_dev_t *pci, struct pci_bar_t *bar)
     // entry 0 in the device address bitmap is always used so that we
     // don't use device address 0 by mistake, as it is reserved
     uhci->addr_bitmap[0] = 1;
-
-    //pci->unit = last_unit++;
 
     uhci->pci = pci;
     uhci->iosize = bar->iosize;
@@ -1543,5 +1542,6 @@ static struct usb_ops_t uhci_ops =
     .free_transaction_data = uhci_free_usb_transaction_data,
     .get_next_addr = uhci_get_next_addr,
     .free_addr = uhci_free_addr,
+    .update_endpoint_info = NULL,
 };
 

@@ -196,6 +196,10 @@ void ata_setup_controller(uint16_t iobase, uint16_t ctrl, uint16_t bmide,
 {
 	*master = IDE_UNKNOWN;
 	*slave = IDE_UNKNOWN;
+
+    // register IRQ handler
+    struct handler_t *h = irq_handler_alloc(ide_irq_callback, 0, "ide");
+    register_interrupt_handler(irq + 32, h);
 	
 	// disable IRQs
 	outb(ctrl + ATA_REG_CONTROL, NIEN);
@@ -232,8 +236,6 @@ void ata_setup_controller(uint16_t iobase, uint16_t ctrl, uint16_t bmide,
 
 
     // enable IRQs
-    struct handler_t *h = irq_handler_alloc(ide_irq_callback, 0, "ide");
-    register_interrupt_handler(irq + 32, h);
     enable_irq(irq, 0);
 	outb(ctrl + ATA_REG_CONTROL, 0x00);
     ata_delay(iobase + ATA_REG_STATUS);

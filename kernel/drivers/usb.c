@@ -31,6 +31,7 @@
  *    - usb_ohci.c  => OHCI layer
  *    - usb_uhci.c  => UHCI layer
  *    - usb_ehci.c  => EHCI layer
+ *    - usb_xhci.c  => XHCI layer
  */
 
 //#define __DEBUG
@@ -44,6 +45,7 @@
 #include <kernel/usb_uhci.h>
 #include <kernel/usb_ohci.h>
 #include <kernel/usb_ehci.h>
+#include <kernel/usb_xhci.h>
 #include <kernel/usb_hid.h>
 #include <kernel/usb_hub.h>
 #include <mm/kheap.h>
@@ -62,7 +64,9 @@ static void print_device(struct usb_dev_t *dev)
     printk("usb: USB v%x.%x ", BYTE2(dev->spec), BYTE1(dev->spec));
 
     if(dev->spec != 0x0100 && dev->spec != 0x0110 &&
-       dev->spec != 0x0200 && dev->spec != 0x0300)
+       dev->spec != 0x0200 && dev->spec != 0x0201 &&
+       dev->spec != 0x0210 && dev->spec != 0x0213 &&
+       dev->spec != 0x0300 && dev->spec != 0x0310)
     {
         printk("(INVALID) ");
     }
@@ -534,7 +538,11 @@ uint8_t usb_setup_transaction(struct usb_transfer_t *transfer,
     }
     else
     {
-        if(transfer->dev->ops->setup_transaction(transaction) == 0)
+        if(transfer->dev->type == USB_TYPE_XHCI)
+        {
+            res = transfer->dev->ops->setup_transaction(transaction);
+        }
+        else if(transfer->dev->ops->setup_transaction(transaction) == 0)
         {
             res = loval;
         }
@@ -586,6 +594,7 @@ void usb_in_transaction(struct usb_transfer_t *transfer,
     transaction->transfer = transfer;
     transaction->buf = buf;
     transaction->len = minlen;
+    transaction->remaining_transactions = remaining;
 
     if(ctrl_handshake)
     {
@@ -642,6 +651,7 @@ void usb_out_transaction(struct usb_transfer_t *transfer,
     transaction->transfer = transfer;
     transaction->buf = buf;
     transaction->len = minlen;
+    transaction->remaining_transactions = remaining;
 
     if(ctrl_handshake)
     {
@@ -742,7 +752,12 @@ int usb_get_device_descriptor(struct usb_dev_t *dev, uint8_t len)
         if(dev->endpoints->mps != desc.mps)
         {
             dev->endpoints->mps = desc.mps;
-            // XXX: update endpoint info for XHCI devices
+
+            // update endpoint info for xHCI devices
+            if(dev->ops->update_endpoint_info)
+            {
+                dev->ops->update_endpoint_info(dev);
+            }
         }
 
         if(len > 8)
@@ -903,7 +918,11 @@ int usb_get_config_descriptor(struct usb_dev_t *dev)
         addr += len;
     }
 
-    // XXX: update endpoint info for XHCI devices
+    // update endpoint info for xHCI devices
+    if(dev->ops->update_endpoint_info)
+    {
+        dev->ops->update_endpoint_info(dev);
+    }
 
     return 0;
 }
@@ -1154,6 +1173,7 @@ void usb_task_func(void *arg)
             last_tick = ticks;
             uhci_poll();
             ehci_poll();
+            //xhci_poll();
             usb_hub_poll();
         }
     }
@@ -1234,6 +1254,10 @@ int usb_init(struct pci_dev_t *pci)
 
             case USB_TYPE_UHCI:
                 res = uhci_install(pci, &bar[i]);
+                break;
+
+            case USB_TYPE_XHCI:
+                res = xhci_install(pci, &bar[i]);
                 break;
 
             default:
