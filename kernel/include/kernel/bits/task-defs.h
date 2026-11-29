@@ -29,6 +29,9 @@
 #define __TASK_DEFS__
 
 
+/* max locks held by a task */
+#define TASK_MAX_HELD_LOCKS     16
+
 /* Thread-scheduling classes */
 /* We have newlib now, which defines these in sys/sched.h */
 #define NR_SCHED_CLASS          3
@@ -75,6 +78,7 @@
 #define PROPERTY_DYNAMICALLY_LOADED (1 << 14)   /**< dynamically loaded */
 #define PROPERTY_SELECT_EVENT       (1 << 15)   /**< select event occurred */
 #define PROPERTY_STRUCT_BUSY        (1 << 16)   /**< task struct is busy */
+#define PROPERTY_PIN_TO_CPU         (1 << 17)   /**< task pinned to current cpu */
 
 /* thread group flags */
 #define TG_FLAG_EXITING             (1 << 0)
@@ -100,6 +104,12 @@
                                                            with elevated 
                                                            priority */
 
+/*
+ * Flags for task_alloc().
+ */
+#define TASK_ALLOC_VM_STRUCT                0x01
+#define TASK_ALLOC_COMMON_STRUCTS           0x02
+
 
 #include <signal.h>
 #include <sys/types.h>
@@ -119,8 +129,8 @@
  */
 struct task_files_t
 {
-    struct file_t *ofile[NR_OPEN];  /**< open files */
-    volatile struct kernel_mutex_t mutex;    /**< struct lock */
+    struct file_t *ofile[NR_TASK_OPEN_FILES];  /**< open files */
+    volatile struct kernel_mutex_t mutex;      /**< struct lock */
 };
 
 /**
@@ -279,9 +289,6 @@ struct task_t
     int32_t prev_cpuid;         /**< id of the cpu the task last ran on */
     uint64_t cpu_affinity;      /**< cpu affinity mask */
 
-    //physical_addr tss_stack_phys;  /**< TSS stack physical address */
-    //virtual_addr tss_stack_virt;   /**< TSS stack virtual address */
-
     /*
      * XXX: Anything above this line could be referenced in assembly code
      *      and should be left alone. Specifically, field offsets should not
@@ -290,6 +297,9 @@ struct task_t
      *      Anything below this line is not, and new fields can be added or
      *      fields reordered if needed with no issues.
      */
+
+    int32_t pinned_cpuid;       /**< id of the cpu the task is pinned to running on 
+                                     (only valid if PROPERTY_PIN_TO_CPU is set) */
 
     int sched_policy;           /**< scheduling policy */
 
@@ -393,8 +403,7 @@ struct task_t
     struct task_common_t *common;       /**< resource limits and timers */
 
     volatile struct kernel_mutex_t task_mutex;   /**< task lock */
-    volatile struct kernel_mutex_t *lock_held;
-    volatile struct kernel_mutex_t *lock_waited;
+    struct kernel_mutex_t *lock_held[TASK_MAX_HELD_LOCKS]; /**< locks held by task */
 
     /* 
      * Name of the executable whose code is running in this task 
