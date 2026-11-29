@@ -296,9 +296,12 @@ virtual_addr task_get_data_start(volatile struct task_t *task);
  * free the vm struct and make a copy (fork) or use the parent's vm
  * struct (clone).
  *
+ * @param   flags           one or more of TASK_ALLOC_VM_STRUCT, 
+ *                          TASK_ALLOC_COMMON_STRUCTS
+ *
  * @return  pointer to new task struct.
  */
-struct task_t *task_alloc(void);
+struct task_t *task_alloc(int flags);
 
 /**
  * @brief Free task struct.

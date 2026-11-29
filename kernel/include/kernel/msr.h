@@ -30,15 +30,17 @@
 
 #ifdef __x86_64__
 
-#define IA32_STAR               0xc0000081
-#define IA32_LSTAR              0xc0000082
-#define IA32_FMASK              0xc0000084
-#define IA32_APIC_BASE_MSR      0x1B
-#define IA32_BIOS_SIGN_ID_MSR   0x8B
+#define IA32_STAR                       0xc0000081
+#define IA32_LSTAR                      0xc0000082
+#define IA32_FMASK                      0xc0000084
+#define IA32_APIC_BASE_MSR              0x1B
+#define IA32_BIOS_SIGN_ID_MSR           0x8B
 
-#define IA32_FS_BASE            0xc0000100
-#define IA32_GS_BASE            0xc0000101
-#define IA32_KERNGS_BASE        0xc0000102
+#define IA32_FS_BASE                    0xc0000100
+#define IA32_GS_BASE                    0xc0000101
+#define IA32_KERNGS_BASE                0xc0000102
+
+#define IA32_APIC_BASE_ENABLE           (1ULL << 11)
 
 static inline void wrmsr(uint32_t sel, uint64_t val)
 {

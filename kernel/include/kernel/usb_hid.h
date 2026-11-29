@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2025 (c)
+ *    Copyright 2025, 2026 (c)
  * 
  *    file: usb_hid.h
  *    This file is part of LaylaOS.
@@ -101,7 +101,7 @@
 #define HID_REPORT_FEAT                     4
 
 // max report usage count we can handle
-#define HID_MAX_REPORT_USAGES               64
+#define HID_MAX_REPORT_USAGES               512
 
 // max mouse buttons we can handle
 #define HID_MAX_MOUSE_BUTTONS               5
@@ -279,11 +279,13 @@ struct usb_hid_dev_t
     uint8_t keystate[256];      /**< USB keyboard key state */
     uint8_t last_packet[8];     /**< last packet sent by USB keyboard */
     uint8_t leds;
+    uint8_t mods;
     uint8_t last_key_pressed;
     int last_key_counter;
 
     /* fields for use by mouse HID devices */
     int report_button_count;
+    int mouse_x, mouse_y;
     struct hid_report_t *input_report;
     struct hid_report_item_t *report_item_x;
     struct hid_report_item_t *report_item_y;

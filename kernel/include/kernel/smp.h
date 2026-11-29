@@ -50,6 +50,7 @@ struct processor_local_t
 
 #define SMP_FLAG_ONLINE                 0x01
 #define SMP_FLAG_SCHEDULER_BUSY         0x02
+#define SMP_FLAG_SERVICING_IRQ          0x04
     volatile int flags;                 // offset 56
 
     volatile unsigned long long prev_ticks;
@@ -75,6 +76,14 @@ struct processor_local_t
 
 extern struct processor_local_t processor_local_data[];
 extern int processor_count;
+extern volatile int online_processor_count;
+
+/*
+ * Each processor has 2 printk buffers:
+ *   buf 0 for "normal" printing
+ *   buf 1 for printing while servicing an IRQ
+ */
+extern char *percpu_printk_buf[MAX_CORES][2];
 
 /*
  * Processor local data pointer, relative to %gs.
@@ -109,5 +118,6 @@ void wakeup_other_processors(void);
 void tlb_shootdown(uintptr_t vaddr);
 void tlb_shootdown_range(/* uintptr_t vaddr, size_t sz */);
 void halt_other_processors(void);
+int32_t get_cpuid(void);
 
 #endif      /* KERNEL_SMP_H */

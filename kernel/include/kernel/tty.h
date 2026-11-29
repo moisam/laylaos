@@ -88,9 +88,12 @@
  * Terminal buffer cell attribs
  */
 #define CELL_FLAG_BOLD          0x01        /**< cell is bold */
-#define CELL_FLAG_CHARSET_LATIN 0x02        /**< uses default Latin charset */
-#define CELL_FLAG_CHARSET_VT100 0x04        /**< uses VT100 graphics charset */
-#define CELL_FLAG_CHARSET_SUPPL 0x08        /**< uses DEC supplemental charset */
+#define CELL_FLAG_BRIGHT_FG     0x02        /**< cell has bright foreground */
+#define CELL_FLAG_UNDERLINE     0x04        /**< cell has underlined text */
+#define CELL_FLAG_BRIGHT_BG     0x08        /**< cell has bright background */
+#define CELL_FLAG_CHARSET_LATIN 0x10        /**< uses default Latin charset */
+#define CELL_FLAG_CHARSET_VT100 0x20        /**< uses VT100 graphics charset */
+#define CELL_FLAG_CHARSET_SUPPL 0x40        /**< uses DEC supplemental charset */
 
 #define NTTYS                   7           /**< number of virtual terminals */
 
@@ -112,10 +115,10 @@
 #include <kernel/vfs.h>
 
 // the delete key
-#define DEL                 127
+#define DEL                     127
 
 // maximum parameters for a CSI-sequence
-#define NPAR                16
+#define NPAR                    16
 
 #define ACTIVE_BUF(tty)         tty->buf[tty->active_buf]
 #define ACTIVE_CELLATTRIBS(tty) tty->cellattribs[tty->active_buf]
@@ -136,9 +139,6 @@ struct tty_t
 	struct kqueue_t write_q;    /**< tty write queue */
 	struct kqueue_t secondary;  /**< tty secondary queue */
 	struct winsize window;      /**< tty window size */
-    //struct selinfo rsel;        /**< select channel for the read queue */
-    //struct selinfo wsel;        /**< select channel for the write queue */
-    //struct selinfo ssel;        /**< select channel for the secondary queue */
 
     void (*process_key)(struct tty_t *tty, int c);  /**< function to process 
                                                            input keys */
@@ -150,7 +150,6 @@ struct tty_t
 
 	unsigned int scroll_top,        /**< top row of scrolling window */
 	             scroll_bottom;     /**< bottom row of scrolling window */
-    //volatile struct task_t *waiting_task;   /**< task waiting on input */
 
     unsigned long npar,             /**< number of CSI-sequence parameters */
                   par[NPAR];        /**< parameters of a CSI-sequence */
@@ -175,6 +174,8 @@ struct tty_t
         cursor_enabled;             /**< is the cursor enabled? */
     uint32_t fb_fgcolor,            /**< framebuffer foreground color */
              fb_bgcolor;            /**< framebuffer background color */
+    uint32_t fb_resolved_fg;        /**< foreground color resolved to current bpp */
+    uint32_t fb_resolved_bg;        /**< background color resolved to current bpp */
     uint32_t fb_palette[16];        /**< current color palette */
     uint8_t state;                  /**< terminal state */
     uint8_t *g[2], *gbold[2];       /**< pointers to G0 and G1 fonts, for both
@@ -195,6 +196,8 @@ struct tty_t
         uint8_t  color;             /**< saved color */
         uint32_t fb_fgcolor,        /**< saved framebuffer foreground color */
                  fb_bgcolor;        /**< saved framebuffer background color */
+        uint32_t fb_resolved_fg;    /**< saved resolved foreground color */
+        uint32_t fb_resolved_bg;    /**< saved resolved background color */
         uint32_t attribs;           /**< saved display attributes */
         int cursor_shown,           /**< saved cursor shown/hidden */
             cursor_enabled;         /**< saved cursor enabled/disabled */

@@ -120,6 +120,17 @@ enum KBD_ERROR
 	KBD_ERR_KEY					=	0xFF
 };
 
+/*
+ * Indexes to acces the bits of _ps2_mods
+ * XXX: bit 7 is reserved to indicate break codes
+ */
+#define PS2_KBD_MOD_CTRL        0
+#define PS2_KBD_MOD_SHIFT       1
+#define PS2_KBD_MOD_ALT         2
+#define PS2_KBD_MOD_CAPS        3
+#define PS2_KBD_MOD_NUM         4
+#define PS2_KBD_MOD_SCROLL      5
+
 
 /**
  * \def KEY_BUF_SIZE
@@ -129,8 +140,9 @@ enum KBD_ERROR
 #define KEY_BUF_SIZE            1024
 
 
-extern volatile int _numlock, _scrolllock, _capslock;
-extern volatile int _shift, _alt, _ctrl;
+extern volatile uint8_t _ps2_mods;
+//extern volatile int _numlock, _scrolllock, _capslock;
+//extern volatile int _shift, _alt, _ctrl;
 extern uint16_t keybuf[KEY_BUF_SIZE];
 extern struct kqueue_t kbd_queue;
 

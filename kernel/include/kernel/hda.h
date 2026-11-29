@@ -93,6 +93,7 @@
 #define VERB_SET_EAPD_BTL           0x70c00
 #define VERB_GET_POWER_STATE        0xf0500
 #define VERB_SET_POWER_STATE        0x70500
+#define VERB_SET_UNSOLICITED_ENABLE 0x70800
 
 
 /*
@@ -106,6 +107,18 @@
 #define WIDGET_PARAM_PIN_CAPS               0xc
 #define WIDGET_PARAM_CONNLIST_LEN           0xe
 #define WIDGET_PARAM_OUT_AMP_CAPS           0x12
+
+
+/*
+ * Pin capabilities
+ */
+#define PIN_CAPS_VREF_GND                   (1u << 8)
+#define PIN_CAPS_VREF_50                    (1u << 9)
+#define PIN_CAPS_VREF_80                    (1u << 10)
+
+#define PIN_CTL_VREF_GND                    0x1u
+#define PIN_CTL_VREF_50                     0x4u
+#define PIN_CTL_VREF_80                     0x5u
 
 
 /*
@@ -159,30 +172,39 @@
 /*
  * Bits per sample
  */
-#define BITS_8                      (0 <<  4)
-#define BITS_16                     (1 <<  4)
-#define BITS_20                     (2 <<  4)
-#define BITS_24                     (3 <<  4)
-#define BITS_32                     (4 <<  4)
+#define BITS_8                      (0 << 4)
+#define BITS_16                     (1 << 4)
+#define BITS_20                     (2 << 4)
+#define BITS_24                     (3 << 4)
+#define BITS_32                     (4 << 4)
 
 
-#if 0
-
-/**
- * @struct hda_buf_t
- * @brief The hda_buf_t structure.
- *
- * A structure to represent an HDA buffer.
+/*
+ * Marcos to check pin configs
  */
-struct hda_buf_t
-{
-    volatile size_t size;            /**< buffer size in bytes */
-    volatile struct hda_buf_t *next; /**< next buffer in device list */
-    volatile uint8_t *curptr;
-    uint8_t buf[];          /**< buffer data */
-};
+#define CONF_PORT_CONN(c)           (((c) >> 30) & 0x3) // 0x0 = Jack, 0x1 = No Conn, 0x2 = Fixed
+#define CONF_DEVICE(c)              (((c) >> 20) & 0xF) // 0x1 = Speaker, 0x2 = HP, 0x0 = Line Out
+#define CONF_ASSOC(c)               (((c) >> 4)  & 0xF) // Group association identifier
+#define CONF_SEQUENCE(c)            (((c) >> 0)  & 0xF) // Order index inside the group
 
-#endif
+
+/*
+ * Others
+ */
+#define HDA_MAX_LINE_OUTS           4
+#define HDA_MAX_SPEAKERS            4
+#define HDA_MAX_HEADPHONES          2
+
+
+struct path_segment_t
+{
+    int codec;
+    int node;
+    int next_index;
+    uint8_t type, is_input;
+    uint32_t pin_config, pin_sense;
+    struct path_segment_t *next;
+};
 
 
 /**
@@ -206,34 +228,35 @@ struct hda_out_t
     struct hda_bdl_entry_t *bdl;    /**< BDL entries */
     uintptr_t vbdl[BDL_ENTRIES];    /**< BDL virtual memory address */
 
-    int hasdata[BDL_ENTRIES];
-    uint32_t curdesc;
-    volatile ssize_t bytes_playing; /**< count of bytes currently playing */
-
     volatile uint32_t bufpos, last_linkpos;
 
     struct hda_out_t *next;         /**< next output for this device */
 };
 
 
-#if 0
-
 /**
- * @struct hda_queue_t
- * @brief The hda_queue_t structure.
+ * @struct hda_in_t
+ * @brief The hda_in_t structure.
  *
- * A structure to represent an HDA output queue.
+ * A structure to represent an HDA input device.
  */
-struct hda_queue_t
+struct hda_in_t
 {
-    int queued;                 /**< number of queued entries */
-    volatile size_t bytes;      /**< count of queued bytes in all entries */
-    volatile struct hda_buf_t *head,     /**< pointer to queue head */
-                              *tail;     /**< pointer to queue tail */
-    volatile struct kernel_mutex_t lock; /**< queue lock */
-};
+    int sample_format;          /**< input sample format */
+    int codec,                  /**< codec to which this input belongs */
+        node;                   /**< node to which this input belongs */
+    int nchan;                  /**< input channel count */
+    uint32_t sample_rate;       /**< input sample rate */
+    uint16_t base_port;         /**< base port */
 
-#endif
+    uintptr_t pbdl_base;            /**< BDL physical memory address */
+    struct hda_bdl_entry_t *bdl;    /**< BDL entries */
+    uintptr_t vbdl[BDL_ENTRIES];    /**< BDL virtual memory address */
+
+    volatile uint32_t bufpos, last_linkpos;
+
+    struct hda_in_t *next;         /**< next input for this device */
+};
 
 
 /**
@@ -263,6 +286,7 @@ struct hda_dev_t
 #define HDA_FLAG_MUTED                  0x02    /**< device is muted */
 #define HDA_FLAG_DUMMY                  0x04    /**< device is a dummy */
 #define HDA_FLAG_ERROR                  0x08    /**< device has error(s) */
+#define HDA_FLAG_RECORDING              0x10    /**< device is recording */
     int flags;          /**< device flags */
 
     dev_t devid;        /**< device id */
@@ -282,15 +306,25 @@ struct hda_dev_t
     volatile uint64_t *rirb;    /**< RIRB virtual address */
     struct hda_bdl_entry_t *bdl;    /**< BDL entries */
     struct hda_out_t *out;      /**< output list */
+    struct hda_in_t *in;        /**< input list */
     struct pci_dev_t *pci;      /**< back pointer to PCI device */
     volatile struct task_t *task; /**< IRQ handler kernel task */
-    //struct hda_queue_t outq;    /**< output queue */
     struct hda_dev_t *next;     /**< next HDA device */
+
+    struct path_segment_t *headphone_path[HDA_MAX_HEADPHONES];
+    struct path_segment_t *lineout_path[HDA_MAX_LINE_OUTS];
+    struct path_segment_t *speaker_path[HDA_MAX_SPEAKERS];
+    struct path_segment_t *selected_output_path;
+
+    int lineout_count;
+    int speaker_count;
+    int headphone_count;
 
     uintptr_t pcorb,    /**< CORB physical address */
               prirb;    /**< RIRB physical address */
 
     size_t bytes_played;        /**< bytes played since playback started */
+    size_t bytes_recorded;      /**< bytes recorded since recording started */
 
     int eof;            /**< EOF (zero-sized writes) counter */
 };
@@ -347,6 +381,18 @@ void hda_set_volume(struct hda_dev_t *hda, uint8_t vol, int overwrite);
  * @return  zero on success, -(errno) on failure.
  */
 int hda_set_channels(struct hda_dev_t *hda, int nchan);
+
+/**
+ * @brief Set HDA device input channels.
+ *
+ * Channels should be in the range 1 to 16, inclusive.
+ *
+ * @param   hda         Intel HDA device
+ * @param   nchan       number of channels (1 to 16)
+ *
+ * @return  zero on success, -(errno) on failure.
+ */
+int hda_in_set_channels(struct hda_dev_t *hda, int nchan);
 
 /**
  * @brief Set HDA device output sample rate.
@@ -439,6 +485,18 @@ int hda_get_bits_per_sample(struct hda_dev_t *hda);
 int hda_play_stop(volatile struct hda_dev_t *hda, int cmd);
 
 /**
+ * @brief Start/stop HDA device input.
+ *
+ * If cmd is non-zero, recording is started, otherwise it is stopped.
+ *
+ * @param   hda         Intel HDA device
+ * @param   cmd         start or stop recording
+ *
+ * @return  always zero.
+ */
+int hda_capture_stop(volatile struct hda_dev_t *hda, int cmd);
+
+/**
  * @brief Create dummy HDA device.
  *
  * Create an HDA device for dummy output.
@@ -456,8 +514,21 @@ dev_t create_dummy_hda(void);
  * @param   buf         input buffer
  * @param   len         length of buffer
  *
- * @return  always zero.
+ * @return  number of bytes written.
  */
 ssize_t hda_write_buf(struct hda_dev_t *hda, char *buf, size_t len);
+
+/**
+ * @brief Read from HDA.
+ *
+ * Fill the given \a buf from the HDA device's circular buffer for recording.
+ *
+ * @param   hda         Intel HDA device
+ * @param   buf         output buffer
+ * @param   len         length of buffer
+ *
+ * @return  number of bytes read.
+ */
+ssize_t hda_read_buf(struct hda_dev_t *hda, char *buf, size_t len);
 
 #endif      /* __INTEL_HDAUDIO_H__ */

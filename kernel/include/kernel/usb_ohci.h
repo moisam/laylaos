@@ -319,7 +319,7 @@ struct ohci_dev_t
     struct ohci_ed_t *ed_bulk_head; /**< ED head for bulk transfers */
     struct ohci_ed_t *ed_ctrl_head; /**< ED head for control transfers */
 
-    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / sizeof(uint32_t)];
+    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / 32];
                                 /**< bitmap of used addresses on this bus */
 
     struct kernel_mutex_t lock; /**< structure lock */

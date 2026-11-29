@@ -80,6 +80,7 @@ struct pci_dev_t
     uint16_t vendor;        /**< device vendor id */
     uint16_t dev_id;        /**< device id */
     uint8_t irq[2];         /**< IRQ numbers */
+    uint8_t msi_count;      /**< Count of MSI vectors allocated */
     uint8_t prog_if;        /**< programming interface */
     uint8_t rev;            /**< revision number */
     unsigned int bar[6];    /**< Base Address Registers (BARs) */
@@ -90,8 +91,10 @@ struct pci_dev_t
     int unit;               /**< unit number (used by device drivers to
                                  identify different devices) */
 
-//#define PCIDEV_FLAG_ALIVE           1
-    //int flags;              /**< flags (currently unused) */
+#define PCIDEV_FLAG_MSI_ENABLED         0x01    /**< MSI enabled */
+#define PCIDEV_FLAG_MSIX_ENABLED        0x02    /**< MSI-X enabled */
+#define PCIDEV_FLAG_MMIO                0x04    /**< device uses memory-mapped I/O (MMIO) */
+    int flags;              /**< flags */
 };
 
 
@@ -316,5 +319,11 @@ void pci_register_irq_handler(struct pci_dev_t *pci,
 
 
 void pci_get_bar_info(struct pci_dev_t *pci, struct pci_bar_t *out);
+uintptr_t pci_get_io_size(struct pci_dev_t *pci, unsigned int barindex);
+uintptr_t pci_get_bar_addr(struct pci_dev_t *pci, unsigned int barindex);
+/*
+void pci_map_io_space(struct pci_dev_t *pci, uintptr_t barval, uintptr_t sz, unsigned int iotype);
+void pci_free_io_space(struct pci_dev_t *pci);
+*/
 
 #endif      /* __PCI_H__ */

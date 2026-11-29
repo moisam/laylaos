@@ -47,7 +47,7 @@
 #define HCCAP_HCSPARAMS             0x04            /**< Structural parameters */
 #define HCCAP_HCCPARAMS             0x08            /**< Capability parameters */
 
-// Operational Register offets
+// Operational Register offsets
 #define HCOP_USBCMD                 0x00            /**< USB command */
 #define HCOP_USBSTS                 0x04            /**< USB status */
 #define HCOP_USBINTR                0x08            /**< USB interrupt enable */
@@ -319,7 +319,7 @@ struct ehci_dev_t
     uint8_t td_used[EHCI_MAX_TD];       /**< TD use bitmap */
     uint8_t qh_used[EHCI_MAX_QH];       /**< QH use bitmap */
 
-    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / sizeof(uint32_t)];
+    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / 32];
                                 /**< bitmap of used addresses on this bus */
 
     volatile struct ehci_qh_t *async_qh;   /**< async queue head virtual address */

@@ -232,6 +232,9 @@ struct usb_transaction_t
     // for in and out transactions
     void *buf;
 
+    // for xHCI only
+    int remaining_transactions;
+
     struct usb_dev_t *dev;      /**< back pointer to USB device */
     struct usb_transfer_t *transfer;
     volatile struct usb_transaction_t *next;
@@ -295,6 +298,7 @@ struct usb_ops_t
     void (*free_transaction_data)(volatile struct usb_transaction_t *);
     unsigned int (*get_next_addr)(void *);
     void (*free_addr)(void *, unsigned int);
+    void (*update_endpoint_info)(struct usb_dev_t *);
 };
 
 struct usb_dev_t
@@ -328,6 +332,8 @@ struct usb_dev_t
 
     // function pointers
     struct usb_ops_t *ops;
+
+    struct selinfo select_channel;  /**< used by MSD */
 };
 
 

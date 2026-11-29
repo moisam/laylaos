@@ -70,6 +70,7 @@ extern struct irq_redir_t irq_redir[];
 
 void reserve_irq_range(unsigned int start, unsigned int end);
 unsigned int alloc_irq_vector(void);
+unsigned int alloc_aligned_irq_block(unsigned int count, unsigned int alignment_mask);
 
 
 /**

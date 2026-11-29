@@ -52,6 +52,7 @@ extern struct ioapic_t ioapics[MAX_IOAPIC];
 void ioapic_disable_irq(uint32_t i);
 void ioapic_enable_irq(uint32_t i, uint16_t apic_flags);
 void ioapic_add(uint32_t int_base, uint32_t phys_base);
-void ioapic_redirect_legacy_irqs(void);
+//void ioapic_redirect_legacy_irqs(void);
+void ioapic_rebalance_irqs(void);
 
 #endif      /* KERNEL_IOAPIC_H */

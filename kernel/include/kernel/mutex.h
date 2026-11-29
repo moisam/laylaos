@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2021, 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2021, 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: mutex.h
  *    This file is part of LaylaOS.
@@ -41,8 +41,8 @@
 struct kernel_mutex_t
 {
     char sig1[2];
-    volatile uint32_t lock;       /**< mutex lock */
-    volatile int recursive_count; /**< non-zero if mutex is recuresively locked */
+    volatile uint32_t lock;            /**< mutex lock */
+    volatile int recursive_count;      /**< non-zero if mutex is recuresively locked */
     volatile struct task_t *holder;    /**< pointer to task holding the mutex */
     volatile const char *from_func;    /**< name of function that called 
                                             kernel_mutex_lock() */
@@ -54,10 +54,14 @@ struct kernel_mutex_t
 void init_kernel_mutex(volatile struct kernel_mutex_t *mutex);
 void __kernel_mutex_lock(volatile struct kernel_mutex_t *mutex, const char *func, int line);
 uint32_t __kernel_mutex_trylock(volatile struct kernel_mutex_t *mutex, const char *func, int line);
+void __kernel_mutex_lock_infinite_wait(volatile struct kernel_mutex_t *mutex, const char *func, int line);
 void kernel_mutex_unlock(volatile struct kernel_mutex_t *mutex);
+void kernel_mutex_release_task_locks(struct task_t *task);
 
 #define kernel_mutex_lock(m)     __kernel_mutex_lock(m, __func__, __LINE__)
 #define kernel_mutex_trylock(m)  __kernel_mutex_trylock(m, __func__, __LINE__)
+#define kernel_mutex_lock_infinite_wait(m)                          \
+    __kernel_mutex_lock_infinite_wait(m, __func__, __LINE__)
 
 #define kernel_mutex_lock_recursive(lock)                           \
     if(__kernel_mutex_trylock(lock, __func__, __LINE__)) {          \
@@ -71,86 +75,17 @@ void kernel_mutex_unlock(volatile struct kernel_mutex_t *mutex);
         (lock)->recursive_count = (lock)->recursive_count - 1;      \
     else kernel_mutex_unlock(lock);
 
+/*
 #define kernel_mutex_lock_infinite_wait(lock)                       \
     while(kernel_mutex_trylock(lock) != 0) {                        \
         __asm__ __volatile__("pause":::);                           \
     }
-
+*/
 
 void scheduler(void);
 
 #include <kernel/smp.h>
 #include "task_prio.h"
 #include "task_locks.h"
-
-#if 0
-
-/**
- * @brief Initialise a kernel mutex.
- *
- * Initialize a kernel mutex.
- *
- * @param   mutex       the mutex to be initialised
- *
- * @return  1 always.
- */
-static inline void init_kernel_mutex(struct kernel_mutex_t *mutex)
-{
-    mutex->lock = 0;
-    mutex->wanted = 0;
-    mutex->holder = 0;
-}
-
-/**
- * @brief Lock a kernel mutex.
- *
- * This function sleeps until the lock is acquired.
- *
- * @param   mutex       the mutex to lock
- * @param   caller      caller function name
- *
- * @return  nothing.
- */
-static inline void kernel_mutex_lock(struct kernel_mutex_t *mutex)
-{
-    while(__sync_lock_test_and_set(&mutex->lock, 1))
-    {
-        lock_scheduler();
-        scheduler();
-        unlock_scheduler();
-    }
-}
-
-/**
- * @brief Try to lock a kernel mutex.
- *
- * If lock is already locked, 1 is returned. Otherwise 0 is returned.
- *
- * @param   mutex       the mutex to lock
- *
- * @return  0 if lock acquired, 1 otherwise.
- */
-static inline uint32_t kernel_mutex_trylock(struct kernel_mutex_t *mutex)
-{
-    return __sync_lock_test_and_set(&mutex->lock, 1);
-}
-
-/**
- * @brief Unlock a kernel mutex.
- *
- * Unlock a locked kernel mutex.
- *
- * @param   mutex       the mutex to unlock
- * @param   caller      caller function name
- *
- * @return  nothing.
- */
-static inline void kernel_mutex_unlock(struct kernel_mutex_t *mutex)
-{
-    __sync_lock_release(&mutex->lock);
-    mutex->holder = 0;
-}
-
-#endif
 
 #endif      /* __KERNEL_MUTEX_H__ */

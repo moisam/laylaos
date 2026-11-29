@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2022, 2023, 2024 (c)
+ *    Copyright 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: io.h
  *    This file is part of LaylaOS.
@@ -59,7 +59,7 @@ static inline void outb(uint16_t port, uint8_t command)
 
 static inline uint16_t inw(uint16_t port)
 {
-  uint8_t res;
+  uint16_t res;
   __asm__ __volatile__ (
    "in %%dx, %%ax"
    :"=a"(res)

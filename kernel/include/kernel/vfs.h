@@ -41,9 +41,7 @@
  * macro definitions
  *******************************/
 
-#ifndef OPEN_MAX
-#define OPEN_MAX                64      /**< max open files per task */
-#endif
+#undef OPEN_MAX
 
 #ifndef LINK_MAX
 #define	LINK_MAX		        32767	/**< max file link count */
@@ -53,10 +51,8 @@
 
 #define NR_FILETABLE            4096    /**< max files open on the system */
 
-#define NR_OPEN                 OPEN_MAX    /**< max files open per task 
-                                                 (currently 32) */
-
-//#define NR_BUFFERS              128     /**< max buffers */
+#define NR_TASK_OPEN_FILES      64      /**< max files open per task 
+                                                 (currently 64) */
 
 #define NR_SUPER                32      /**< max superblocks (i.e. mounted
                                              devices) */
@@ -231,6 +227,7 @@ typedef ssize_t (*rw_char_t)(dev_t dev, unsigned char *buf, size_t count);
 /*
  * root and other important device ids
  */
+/*
 extern dev_t DEVPTS_DEVID;      // block (240, 3)
 extern dev_t PTMX_DEVID;        // char  (5,   2)
 extern dev_t ROOT_DEVID;        // block (240, 1)
@@ -239,6 +236,14 @@ extern dev_t TMPFS_DEVID;       // block (241, x)
                                 // NOTE: this only stores the MAJOR(devid)
 //extern dev_t SOCKFS_DEVID;      // block (242, 0)
 extern dev_t PROCFS_DEVID;      // block (243, 0)
+*/
+#define ROOT_DEVID              TO_DEVID(240, 1)    // block
+#define DEV_DEVID               TO_DEVID(240, 2)    // block
+#define DEVPTS_DEVID            TO_DEVID(240, 3)    // block
+#define TMPFS_DEVID             241                 // block (NOTE: this only stores MAJOR(devid))
+#define PROCFS_DEVID            TO_DEVID(243, 0)    // block
+#define PTMX_DEVID              TO_DEVID(5,   2)    // char
+#define WLAN_DEV_MAJ            240                 // char (NOTE: this only stores MAJOR(devid))
 
 /**
  * @var ftab

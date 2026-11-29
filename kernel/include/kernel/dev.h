@@ -93,8 +93,8 @@ struct bdev_ops_t
     long (*strategy)(struct disk_req_t *);   /**< device strategy (read/
                                                   write) function */
 
-    long (*open)(dev_t dev);     /**< device open() function */
-    long (*close)(dev_t dev);    /**< device close() function */
+    //long (*open)(dev_t dev);     /**< device open() function */
+    //long (*close)(dev_t dev);    /**< device close() function */
     long (*ioctl)(dev_t dev, unsigned int cmd, char *arg, int kernel);
                                 /**< device ioctl() function */
     long (*select)(struct file_t *, int, int);       /**< device select()

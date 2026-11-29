@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2021, 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2021, 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: fio.h
  *    This file is part of LaylaOS.
@@ -53,7 +53,7 @@ static inline long fdnode(int fd, volatile struct task_t *t,
         return -EBADF;
     }
 
-    if(fd < 0 || fd >= NR_OPEN ||
+    if(fd < 0 || fd >= NR_TASK_OPEN_FILES ||
        !(*f = t->ofiles->ofile[fd]) || !(*node = (*f)->node))
     {
         return -EBADF;
@@ -79,7 +79,7 @@ int fdnode(int fd, volatile struct task_t *t, struct file_t **f, struct fs_node_
  */
 static inline int validfd(int fd, volatile struct task_t *ct)
 {
-	if(fd < 0 || fd >= NR_OPEN || !ct->ofiles || !ct->ofiles->ofile[fd])
+	if(fd < 0 || fd >= NR_TASK_OPEN_FILES || !ct->ofiles || !ct->ofiles->ofile[fd])
 	{
 		return 0;
 	}

@@ -246,4 +246,19 @@ long syscall_delete_module(char *__name, unsigned int flags);
 
 #endif      /* !MODULE */
 
+
+/***************************************
+ * Helper functions for module usage
+ ***************************************/
+
+void mod_task_sleep(void *wchan);
+void mod_task_timeout(void *wchan, unsigned long long ticks);
+void mod_kfree(const void *p);
+void *mod_kmalloc(size_t sz);
+void *mod_kcalloc(size_t m, size_t n);
+void mod_set_task_property(int property);
+void mod_unset_task_property(int property);
+void mod_sched_setaffinity(volatile struct task_t *t, uint64_t mask);
+uint64_t mod_sched_getaffinity(volatile struct task_t *t);
+
 #endif      /* __KERNEL_MODULES__ */

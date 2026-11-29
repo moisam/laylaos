@@ -379,6 +379,7 @@ static inline void dump_regs(struct regs *r)
 // Library source can be downloaded from:
 //     https://www.agner.org/optimize/#asmlib
 void * A_memcpy(void * dest, const void * src, size_t count);
+void * A_memmove(void * dest, const void * src, size_t count);
 void * A_memset(void * dest, int c, size_t count);
 
 

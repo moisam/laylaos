@@ -141,7 +141,7 @@ struct uhci_td_t
             uint32_t nakrcv     : 1;    /**< 19: 1=NAK received */
             uint32_t babble     : 1;    /**< 20: 1=babble detected */
             uint32_t buferr     : 1;    /**< 21: 1=data buffer error (overrun/underrun) */
-            uint32_t stall      : 1;    /**< 22: 1=stalled (serios error occurred) */
+            uint32_t stall      : 1;    /**< 22: 1=stalled (serious error occurred) */
             uint32_t active     : 1;    /**< 23: 1=active (executing) */
             uint32_t intoncomp  : 1;    /**< 24: Interrupt on Complete; 1=issue */
             uint32_t isochrsel  : 1;    /**< 25: 1=isochronous transfer descriptor;
@@ -299,7 +299,7 @@ struct uhci_dev_t
     uintptr_t tdbufpool_phys;   /**< TD buffer pool physical address */
     uint8_t tdbuf_used[UHCI_MAX_TDBUF]; /**< TD buffer use bitmap */
 
-    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / sizeof(uint32_t)];
+    volatile uint32_t addr_bitmap[MAX_DEV_PER_HC / 32];
                                 /**< bitmap of used addresses on this bus */
 
     //struct uhci_qh_t *qh;       /**< main queue head virtual address */

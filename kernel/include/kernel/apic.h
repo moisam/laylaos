@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2025 (c)
+ *    Copyright 2025, 2026 (c)
  * 
  *    file: apic.h
  *    This file is part of LaylaOS.
@@ -65,10 +65,17 @@
 
 #define APIC_PERIODIC                   0x20000
 
+#define APIC_LVT_MASKED                 (1U << 16)
+
+#define PIT_COUNT_10MS                  11931U      // ~10 ms at 1,193,182 Hz
+#define PIT_COUNT_20MS                  23864U
+#define PIT_COUNT_50MS                  59659U
+
 
 extern uintptr_t lapic_virt;
 extern uintptr_t lapic_phys;
 extern volatile int apic_running;
+extern volatile uint32_t online_processor_bitmap ;
 
 
 /***********************
