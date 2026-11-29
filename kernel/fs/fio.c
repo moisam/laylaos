@@ -35,10 +35,10 @@
 #include <kernel/net/socket.h>
 
 
-static volatile uint64_t ftab_map[NR_FILETABLE / 64] = { 0, };
-static volatile int filemap_lowest_available = 0;
-static volatile int filemap_item_count = NR_FILETABLE / 64;
-static volatile struct kernel_mutex_t ftab_map_mutex = { 0, };
+volatile uint64_t ftab_map[NR_FILETABLE / 64] = { 0, };
+volatile struct kernel_mutex_t ftab_map_mutex = { 0, };
+volatile int filemap_item_count = NR_FILETABLE / 64;
+volatile int filemap_lowest_available = 0;
 
 struct file_t *ftab_first_free(void)
 {
@@ -62,6 +62,7 @@ struct file_t *ftab_first_free(void)
             ftab_map[i] |= ((uint64_t)1 << j);
             __asm__ __volatile__("":::"memory");
             //printk("ftab_first_free: i %d, j %d, index %d\n", i, j, (i << 6) + j);
+            //printk("alloc: %d\n", (i << 6) + j);
 
             kernel_mutex_unlock(&ftab_map_mutex);
 
@@ -84,6 +85,7 @@ void ftab_mark_free(struct file_t *f)
     volatile int i = bit / 64;
     volatile uint64_t j = ((uint64_t)1 << (bit % 64));
     ftab_map[i] &= ~j;
+    //printk("free: %d\n", bit);
 
     //printk("ftab_mark_free: i %d, j %lx, index %d\n", i, j, bit);
     __asm__ __volatile__("":::"memory");
@@ -103,7 +105,7 @@ static long fdalloc(int *res)
     *res = -1;
     
 	// find an empty slot in the task's file table
-	for(fd = 0; fd < NR_OPEN; fd++)
+	for(fd = 0; fd < NR_TASK_OPEN_FILES; fd++)
 	{
 		if(ct->ofiles->ofile[fd] == NULL)
 		{
@@ -124,7 +126,7 @@ static long fdalloc(int *res)
  * pointing at the struct.
  *
  * Output:
- *    *_fd => file descriptor in the range 0..NR_OPEN
+ *    *_fd => file descriptor in the range 0..NR_TASK_OPEN_FILES
  *    *_f => pointer to file struct in the master file table
  *
  * Returns:
@@ -169,19 +171,20 @@ long closef(struct file_t *f)
     {
         return 0;
     }
-    
+
 	if(f->refs == 0)
 	{
 		printk("vfs: closing a file with 0 refs\n");
+        ftab_mark_free(f);
 		return -EINVAL;
 	}
 
-    __sync_fetch_and_sub(&(f->refs), 1);
+    volatile unsigned int refs = __sync_sub_and_fetch(&(f->refs), 1);
 
-	if(f->refs)
+	if(refs != 0)
 	{
 	    // last close of a loopback device
-	    if(f->refs == 1 && f->node && (f->node->flags & FS_NODE_LOOP_BACKING))
+	    if(refs == 1 && f->node && (f->node->flags & FS_NODE_LOOP_BACKING))
 	    {
 	        lodev_release(f);
 	    }

@@ -142,7 +142,7 @@ struct procfs_node_t
 
 
 // device id for procfs
-dev_t PROCFS_DEVID = TO_DEVID(PROCFS_DEV_MAJ, PROCFS_DEV_MIN);
+//dev_t PROCFS_DEVID = TO_DEVID(PROCFS_DEV_MAJ, PROCFS_DEV_MIN);
 
 // make sure procfs is init'ed only once
 static int procfs_inited = 0;
@@ -472,6 +472,7 @@ struct fs_node_t *procfs_create(void)
     CREATE_FILE_NODE(procfs_root, "filesystems", get_fs_list, NULL, t);
     CREATE_FILE_NODE(procfs_root, "interrupts", get_interrupt_info, NULL, t);
     CREATE_FILE_NODE(procfs_root, "loadavg", get_loadavg, NULL, t);
+    CREATE_FILE_NODE(procfs_root, "locks", get_locks, NULL, t);
     CREATE_FILE_NODE(procfs_root, "meminfo", get_meminfo, NULL, t);
     CREATE_FILE_NODE(procfs_root, "modules", get_modules, NULL, t);
     CREATE_FILE_NODE(procfs_root, "mountinfo", get_mountinfo, NULL, t);
@@ -1037,7 +1038,7 @@ long procfs_finddir(struct fs_node_t *dirnode, char *filename,
             }
             else
             {
-                for(ino = 0, i = 0; i < NR_OPEN; i++)
+                for(ino = 0, i = 0; i < NR_TASK_OPEN_FILES; i++)
                 {
                     if(!task->ofiles->ofile[i])
                     {
@@ -1289,7 +1290,7 @@ long procfs_finddir_by_inode(struct fs_node_t *dirnode, struct fs_node_t *node,
                 return *entry ? 0 : -ENOMEM;
             }
             
-            if(i > NR_OPEN)
+            if(i > NR_TASK_OPEN_FILES)
             {
                 __sync_and_and_fetch(&task->properties, ~PROPERTY_STRUCT_BUSY);
                 break;
@@ -1509,7 +1510,7 @@ long procfs_getdents(struct fs_node_t *dirnode, off_t *pos,
 
             assert_not_bigger_than(file, 1, ENOTDIR, task);
 
-            while(offset < NR_OPEN + 2)
+            while(offset < NR_TASK_OPEN_FILES + 2)
             {
                 if(offset == 0)
                 {
@@ -1990,7 +1991,7 @@ long procfs_read_symlink(struct fs_node_t *link, char *buf,
             break;
 
         case DIR_PID_FD:
-            if(file <= 0 || file > NR_OPEN)
+            if(file <= 0 || file > NR_TASK_OPEN_FILES)
             {
                 return -EINVAL;
             }
@@ -2000,7 +2001,7 @@ long procfs_read_symlink(struct fs_node_t *link, char *buf,
                 return -EINVAL;
             }
 
-            /* /proc/[pid]/fd/[0]..[NR_OPEN-1] */
+            /* /proc/[pid]/fd/[0]..[NR_TASK_OPEN_FILES-1] */
             if(!(task->ofiles) ||
                !(f = task->ofiles->ofile[file - 1]) ||
                !(node = f->node))

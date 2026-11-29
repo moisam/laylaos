@@ -225,7 +225,7 @@ loop:
             }
 
             set_task_waitchan(this_core->cur_task, pcache);
-            block_task_timeout(this_core->cur_task, PIT_FREQUENCY / 5);
+            block_task_timeout(this_core->cur_task, PIT_FREQUENCY / 10);
             //set_task_state(this_core->cur_task, TASK_SLEEPING);
             //scheduler();
 
@@ -292,6 +292,8 @@ loop:
     pcache_add_hitem(pcachetab, pkey, (struct hashtab_item_t *)hitem);
     kernel_mutex_unlock(&pcachetab_lock);
 
+retry:
+
     // get a physical page and map it to kernel virtual space
    	if(!(pcache->phys = (physical_addr)pmmngr_alloc_block()))
     {
@@ -300,6 +302,7 @@ loop:
         set_task_waking_signal(this_core->cur_task, 0);
         __sync_and_and_fetch(&this_core->cur_task->properties, ~PROPERTY_SELECT_EVENT);
         block_task_timeout(this_core->cur_task, PIT_FREQUENCY * 2);
+        goto retry;
     }
 
     pcache->virt = PHYS_TO_HIMEM(pcache->phys);

@@ -68,10 +68,10 @@
 #define ROOT_MODE               (S_IFDIR | 0755)
 
 // this allows us to mount devpts on /dev/pts
-dev_t DEVPTS_DEVID = TO_DEVID(240, 3);
+//dev_t DEVPTS_DEVID = TO_DEVID(240, 3);
 
 // pseudoterminal master multiplexor device number
-dev_t PTMX_DEVID = TO_DEVID(5, 2);
+//dev_t PTMX_DEVID = TO_DEVID(5, 2);
 
 // pseudoterminal slave devices list
 struct pty_t *pty_slaves[MAX_PTY_DEVICES];

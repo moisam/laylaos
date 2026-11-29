@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2021, 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2021, 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: rootfs.c
  *    This file is part of LaylaOS.
@@ -46,7 +46,7 @@
 
 
 // root device of the system
-dev_t ROOT_DEVID;
+//dev_t ROOT_DEVID;
 
 
 // forward declarations
@@ -180,7 +180,7 @@ struct fs_node_t *rootfs_init(void)
     // create root node
     system_root_node->inode = 2;
     // use one of the reserved dev ids
-    system_root_node->dev = ROOT_DEVID = TO_DEVID(240, 1);
+    system_root_node->dev = ROOT_DEVID /* = TO_DEVID(240, 1) */;
     system_root_node->ops = &rootfs_ops;
     system_root_node->mode = S_IFDIR | 0555;
     system_root_node->links = 1;

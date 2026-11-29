@@ -51,11 +51,17 @@
 #include <mm/kheap.h>
 #include <mm/mmap.h>
 
-#define EXT2_SUPPORTED_INCOMPAT_FEATURES        (EXT2_FEATURE_INCOMPAT_FILETYPE)
-#define EXT2_SUPPORTED_RO_COMPAT_FEATURES       \
-        (EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER |  \
-         EXT2_FEATURE_RO_COMPAT_LARGE_FILE |    \
-         EXT2_FEATURE_RO_COMPAT_METADATA_CHKSUM)
+#define EXT2_SUPPORTED_INCOMPAT_FEATURES          \
+        (EXT2_FEATURE_INCOMPAT_FILETYPE         | \
+         EXT2_FEATURE_INCOMPAT_64BIT)
+
+#define EXT2_SUPPORTED_RO_COMPAT_FEATURES         \
+        (EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER    | \
+         EXT2_FEATURE_RO_COMPAT_LARGE_FILE      | \
+         EXT2_FEATURE_RO_COMPAT_HUGE_FILE       | \
+         EXT2_FEATURE_RO_COMPAT_METADATA_CHKSUM | \
+         EXT2_FEATURE_RO_COMPAT_EXTRA_ISIZE     | \
+         EXT2_FEATURE_RO_COMPAT_DIR_NLINK)
 
 
 static inline int is_empty_block(uint32_t *buf, unsigned long ptr_per_block);
@@ -170,7 +176,8 @@ long ext2_read_super(dev_t dev, struct mount_info_t *d, size_t bytes_per_sector)
         return -EAGAIN;
     }
 
-    super->data = PHYS_TO_HIMEM(phys);
+    //super->data = PHYS_TO_HIMEM(phys);
+    super->data = mmio_map((physical_addr)phys, (physical_addr)phys + PAGE_SIZE);
 
     KDEBUG("ext2_read_super: super->data 0x%lx\n", super->data);
     A_memset((void *)super->data, 0, PAGE_SIZE);
@@ -574,7 +581,8 @@ void ext2_put_super(dev_t dev, struct superblock_t *super)
  * Helper function that copies info from an ext2 disk node to an incore
  * (memory resident) node.
  */
-void inode_to_incore(struct fs_node_t *n, struct inode_data_t *i)
+void inode_to_incore(volatile struct ext2_superblock_t *super,
+                     struct fs_node_t *n, struct inode_data_t *i)
 {
     int j;
     
@@ -593,7 +601,17 @@ void inode_to_incore(struct fs_node_t *n, struct inode_data_t *i)
         n->size = i->size_lsb | ((uint64_t)i->size_msb << 32);
     }
 
-    n->links = i->hard_links;
+    // this ext4 flag means dirs with >65000 hard links get a link count of 1
+    if((super->readonly_features & EXT2_FEATURE_RO_COMPAT_DIR_NLINK) &&
+       (i->hard_links == 1) && S_ISDIR(n->mode))
+    {
+        n->links = EXT2_MAX_HARD_LINKS + 1;
+    }
+    else
+    {
+        n->links = i->hard_links;
+    }
+
     n->gid = i->group_id;
     
     for(j = 0; j < 12; j++)
@@ -624,7 +642,8 @@ void inode_to_incore(struct fs_node_t *n, struct inode_data_t *i)
  * Helper function that copies info from an incore (memory resident) node to
  * an ext2 disk node.
  */
-void incore_to_inode(struct inode_data_t *i, struct fs_node_t *n)
+void incore_to_inode(volatile struct ext2_superblock_t *super,
+                     struct inode_data_t *i, struct fs_node_t *n)
 {
     int j;
 
@@ -644,7 +663,17 @@ void incore_to_inode(struct inode_data_t *i, struct fs_node_t *n)
         i->size_msb = ((uint64_t)n->size >> 32) & 0xffffffff;
     }
 
-    i->hard_links = n->links;
+    // this ext4 flag means dirs with >65000 hard links get a link count of 1
+    if((super->readonly_features & EXT2_FEATURE_RO_COMPAT_DIR_NLINK) &&
+       (n->links > EXT2_MAX_HARD_LINKS))
+    {
+        i->hard_links = 1;
+    }
+    else
+    {
+        i->hard_links = n->links;
+    }
+
     i->group_id = n->gid;
     
     for(j = 0; j < 12; j++)
@@ -977,7 +1006,7 @@ long ext2_read_inode(struct fs_node_t *node)
         return res;
     }
 
-    inode_to_incore(node, inode);
+    inode_to_incore(bgd.super, node, inode);
     release_cached_page(block_table);
 
     return 0;
@@ -1003,8 +1032,18 @@ long ext2_write_inode(struct fs_node_t *node)
     {
         return res;
     }
-    
-    incore_to_inode(inode, node);
+
+    /*
+     * ext4 manpage says about the 'large_file' flag:
+     *   This feature flag is set automatically by modern kernels
+     *   when a file larger than 2 gigabytes is created.
+     */
+    if(node->size > 0x80000000)
+    {
+        bgd.super->readonly_features |= EXT2_FEATURE_RO_COMPAT_LARGE_FILE;
+    }
+
+    incore_to_inode(bgd.super, inode, node);
 
     __sync_or_and_fetch(&block_table->flags, PCACHE_FLAG_DIRTY);
     release_cached_page(block_table);

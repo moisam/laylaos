@@ -40,12 +40,19 @@
 #include <mm/kheap.h>
 
 
+// defined in fs/fio.c
+extern volatile uint64_t ftab_map[NR_FILETABLE / 64];
+extern volatile struct kernel_mutex_t ftab_map_mutex;
+extern volatile int filemap_item_count;
+
+
 static void inodeentry_getinfo(int i);
 static void taskentry_getinfo(int i);
 static void sock_getinfo(int i);
 static void pcache_getinfo(int i);
 static void superblocks_getinfo(int i);
 static void dentries_getinfo(int i);
+static void filetab_getinfo(int i);
 
 
 struct
@@ -56,6 +63,7 @@ struct
 } proc_bufinfo[] =
 {
     { "inode_entry", 0, 0, 0, 0, inodeentry_getinfo, },
+    { "ftab_entry", 0, 0, 0, 0, filetab_getinfo },
     { "task_entry", 0, 0, 0, 0, taskentry_getinfo, },
     { "tcp_socks", 0, 0, 0, 0, sock_getinfo, },
     { "udp_socks", 0, 0, 0, 0, NULL, },
@@ -66,6 +74,39 @@ struct
     { "dentry", 0, 0, 0, 0, dentries_getinfo },
     { NULL, 0, 0, 0, 0, NULL, },
 };
+
+
+static void filetab_getinfo(int i)
+{
+    int j, k;
+
+    proc_bufinfo[i].num = NR_FILETABLE;
+    proc_bufinfo[i].itemsz = sizeof(struct file_t);
+    proc_bufinfo[i].totalsz = NR_FILETABLE * sizeof(struct file_t);
+
+    kernel_mutex_lock(&ftab_map_mutex);
+
+    for(j = 0; j < filemap_item_count; j++)
+    {
+        uint64_t qword = ftab_map[j];
+
+        if(qword == 0xFFFFFFFFFFFFFFFF)
+        {
+            proc_bufinfo[i].active += 64;
+            continue;
+        }
+
+        for(k = 0; k < 64; k++)
+        {
+            if(qword & ((uint64_t)1 << k))
+            {
+                proc_bufinfo[i].active++;
+            }
+        }
+    }
+
+    kernel_mutex_unlock(&ftab_map_mutex);
+}
 
 
 static void inodeentry_getinfo(int i)

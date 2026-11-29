@@ -359,6 +359,7 @@ long vfs_mount(dev_t dev, char *path, char *fstype, int flags, char *options)
         return -ENOMEM;
     }
     
+    /*
     // call the device's open routine
     if(bdev_tab[MAJOR(dev)].open)
     {
@@ -368,6 +369,7 @@ long vfs_mount(dev_t dev, char *path, char *fstype, int flags, char *options)
             return res;
         }
     }
+    */
     
     // mark the device info struct in use
     d->dev = dev;
@@ -560,7 +562,7 @@ long vfs_umount(dev_t dev, int flags)
 
                 elevated_priority_unlock(&task_table_lock);
                 
-            	for(fd = 0; fd < NR_OPEN; fd++)
+            	for(fd = 0; fd < NR_TASK_OPEN_FILES; fd++)
             	{
             		if(*t && (*t)->ofiles->ofile[fd] == f)
 		            {
@@ -649,11 +651,13 @@ long vfs_umount(dev_t dev, int flags)
     d->root->minfo = NULL;
     d->root = NULL;
     
+    /*
     // call the device's close routine
     if(bdev_tab[MAJOR(dev)].close)
     {
         bdev_tab[MAJOR(dev)].close(dev);
     }
+    */
     
     KDEBUG("vfs_umount: dev 0x%x, d->mpoint->dev 0x%x\n", dev, d->mpoint->dev);
     

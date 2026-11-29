@@ -211,7 +211,7 @@ long get_parent_dir(char *pathname, int dirfd, char **filename,
     }
     else if(dirfd != AT_FDCWD)
     {
-        if(!this_core->cur_task->ofiles || dirfd < 0 || dirfd >= NR_OPEN ||
+        if(!this_core->cur_task->ofiles || dirfd < 0 || dirfd >= NR_TASK_OPEN_FILES ||
            this_core->cur_task->ofiles->ofile[dirfd] == NULL ||
            (node = this_core->cur_task->ofiles->ofile[dirfd]->node) == NULL)
         {
@@ -504,7 +504,7 @@ long vfs_open_internal(char *path, int dirfd,
             return -EINVAL;
         }
 
-    	if(dirfd < 0 || dirfd >= NR_OPEN || 
+    	if(dirfd < 0 || dirfd >= NR_TASK_OPEN_FILES || 
     	   !this_core->cur_task->ofiles ||
     	   !this_core->cur_task->ofiles->ofile[dirfd])
     	{

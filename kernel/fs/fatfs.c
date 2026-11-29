@@ -185,7 +185,7 @@ static void dirent_to_node(struct fs_node_t *node, struct fat_dirent_t *dent)
             node->mode |= S_IFREG;
         }
 
-        // give files a link count of 1, as we don't support hard links on CDs
+        // give files a link count of 1, as we don't support hard links on FAT
         node->links = 1;
     }
 
@@ -1133,7 +1133,7 @@ long fatfs_write_inode(struct fs_node_t *node)
         return -ENOENT;
     }
 
-    printk("fatfs_write_inode: dev 0x%x, ino 0x%x, refs %d, links %d, pdev 0x%x, pino 0x%x\n", node->dev, node->inode, node->refs, node->links, parent->dev, parent->inode);
+    //printk("fatfs_write_inode: dev 0x%x, ino 0x%x, refs %d, links %d, pdev 0x%x, pino 0x%x\n", node->dev, node->inode, node->refs, node->links, parent->dev, parent->inode);
 
     if(fat_get_dirent(parent, NULL, node->inode, &dbuf, &dbuf_off, &lfn, &unused) != 0)
     {

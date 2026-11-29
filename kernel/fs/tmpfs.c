@@ -48,7 +48,7 @@
 
 
 // major of the devid of tmpfs
-dev_t TMPFS_DEVID = 241;
+//dev_t TMPFS_DEVID = 241;
 
 // last used minor device number
 volatile int last_minor = 0;

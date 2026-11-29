@@ -48,6 +48,7 @@
 #include <kernel/ipc.h>
 #include <kernel/net/dhcp.h>
 #include <kernel/ksymtab.h>
+#include <kernel/fcntl.h>
 #include <mm/mmngr_phys.h>
 #include <mm/mmngr_virtual.h>
 #include <mm/kheap.h>
@@ -1174,6 +1175,88 @@ size_t get_ksyms(char **buf, void *arg)
     }
 
     kernel_mutex_unlock(&kmod_list_mutex);
+
+    return count;
+}
+
+
+/*
+ * Read /proc/locks.
+ */
+size_t get_locks(char **buf, void *arg)
+{
+    volatile struct alock_t *alock, *nextlock;
+    struct fs_node_t *node;
+    off_t lock_start, lock_end;
+    size_t len, count = 0, bufsz = 2048;
+    char tmp[256];
+    char *p;
+    int i = 1;
+
+    UNUSED(arg);
+
+    PR_MALLOC(*buf, bufsz);
+    p = *buf;
+    *p = '\0';
+
+    struct file_t *f = ftab;
+    struct file_t *lf = &ftab[NR_FILETABLE];
+    
+    for( ; f < lf; f++)
+    {
+        node = f->node;
+
+        if(node == NULL || (node->flags & FS_NODE_HEADER_ONLY))
+        {
+            continue;
+        }
+
+        kernel_mutex_lock(&node->lock);
+        alock = node->alocks;
+
+        while(alock)
+        {
+            __atomic_store_n(&(nextlock), alock->next, __ATOMIC_SEQ_CST);
+
+            get_start_end(f, &(alock->internal_lock), &lock_start, &lock_end);
+
+            ksprintf(tmp, 256, "%d: %s %s %s %d %d:%d:%d ",
+                               i++,
+                               "POSIX ",
+                               "ADVISORY ",
+                               (alock->internal_lock.l_type == F_WRLCK) ? 
+                                                         "WRITE" : "READ ",
+                               alock->internal_lock.l_pid,
+                               MAJOR(node->dev), MINOR(node->dev),
+                               node->inode);
+            len = strlen(tmp);
+
+            if(alock->internal_lock.l_len == 0)
+            {
+                ksprintf(tmp + len, 256, "%d EOF\n", lock_start);
+            }
+            else
+            {
+                ksprintf(tmp + len, 256, "%d %d\n", lock_end);
+            }
+
+            len = strlen(tmp);
+            
+            if(count + len >= bufsz)
+            {
+                PR_REALLOC_OR_UNLOCK(*buf, bufsz, count, &node->lock);
+                p = *buf + count;
+            }
+
+            count += len;
+            strcpy(p, tmp);
+            p += len;
+
+            __atomic_store_n(&(alock), nextlock, __ATOMIC_SEQ_CST);
+        }
+
+        kernel_mutex_unlock(&node->lock);
+    }
 
     return count;
 }

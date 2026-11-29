@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2023, 2024, 2025 (c)
+ *    Copyright 2023, 2024, 2025, 2026 (c)
  * 
  *    file: devfs.c
  *    This file is part of LaylaOS.
@@ -43,7 +43,7 @@
 #include <fs/dummy.h>
 
 // device id for devfs
-dev_t DEV_DEVID = TO_DEVID(240, 2);
+//dev_t DEV_DEVID = TO_DEVID(240, 2);
 
 // filesystem operations
 struct fs_ops_t devfs_ops =
