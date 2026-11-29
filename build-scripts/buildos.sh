@@ -51,7 +51,7 @@ COMPILER_APPS="${COMPILER_APPS} python meson nasm pkg-config ninja yasm lua"
 
 # Qt-based apps
 # XXX: not building FeatherPad anymore as it requires dbus which we do not have
-QT_APPS=""
+QT_APPS="netsurf"
 
 # Mesa and its kids
 OPENGL_APPS_AND_LIBS="mesa glew glu freeglut mesa-demos"
@@ -219,6 +219,7 @@ for PROJECT in ${KERNEL_PROJECTS}; do
     echo " ==>"
     echo " ==> building ${PROJECT}"
     echo " ==>"
+    #rm `find ${CWD}/../${PROJECT}/ -name '*.o'`
 	(cd ${CWD}/../${PROJECT} && HOST="${ARCH}" DESTDIR="${SYSROOT}" make install)
 done
 
@@ -294,7 +295,31 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-cd ${CWD}
+# for this module, we need to call gcc without --sysroot and -isystem
+echo " ==>"
+echo " ==> creating the wifi module"
+echo " ==>"
+
+if ! [ -f ${SYSROOT}/${BOOTDIR}/modules/ath9k.o ]; then
+    chmod +x ${CWD}/../linux-wifi/build.sh
+
+    (cd ${CWD}/../linux-wifi && ./build.sh HOST="${ARCH}" SYSROOT="${SYSROOT}" KERNEL_CC="${CROSS}/bin/${ARCH}-laylaos-gcc")
+
+    if [ $? -ne 0 ]; then
+        echo "$0: failed to create the wifi module"
+        exit 1
+    fi
+
+    mkdir -p ${SYSROOT}/${BOOTDIR}
+    cp ${CWD}/../linux-wifi/ath9k.o ${SYSROOT}/${BOOTDIR}/modules/
+
+    if [ $? -ne 0 ]; then
+        echo "$0: failed to copy the wifi module"
+        exit 1
+    fi
+
+    cd ${CWD}
+fi
 
 ##############################################
 # NOW we can build SDL2
@@ -344,7 +369,6 @@ build_list "Qt5"
 ##############################################
 
 build_list "${COMPILER_APPS}"
-build_list "${QT_APPS}"
 build_list "${PDF_APPS_AND_LIBS}"
 build_list "${NET_APPS_AND_LIBS}"
 build_list "${OPENGL_APPS_AND_LIBS}"
@@ -358,6 +382,7 @@ build_list "cursors"
 ##############################################
 
 build_list "Qt6"
+build_list "${QT_APPS}"
 
 ##############################################
 # Qt-based desktop apps

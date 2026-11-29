@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ##
-# Copyright 2021-2025 (c) Mohammed Isam
+# Copyright 2021-2026 (c) Mohammed Isam
 #
 # This script is part of LaylaOS
 
@@ -402,6 +402,7 @@ menuentry \"Layla OS\" {
   module2 /boot/System.map \"SYSTEM.MAP\"
   module2 /boot/acpica.o \"ACPICA\"
   module2 /boot/vdso.so \"VDSO\"
+  module2 /boot/ath9k.o \"ATH9K\"
 }
 
 menuentry \"Reboot\" { reboot }

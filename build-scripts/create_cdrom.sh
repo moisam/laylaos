@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ##
-# Copyright 2021-2025 (c) Mohammed Isam
+# Copyright 2021-2026 (c) Mohammed Isam
 #
 # This script is part of LaylaOS
 
@@ -163,6 +163,39 @@ else
     echo "------ could not create default cursor directory"
 fi
 
+echo "=> Copying Qt-6.11 resources"
+mkdir ${OUTDIR}/isodir/usr/Qt-6.11/lib/fonts/
+cp -r ${CWD}/../others/share_files/fonts/Noto*.ttf ${OUTDIR}/isodir/usr/Qt-6.11/lib/fonts/
+
+cat >/tmp/tmpfile <<EOF
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+    <description>LaylaOS Minimal Hard Isolated Profile</description>
+
+    <!--
+    <include ignore_missing="yes" prefix="default">/etc/fonts/fonts.conf</include>
+    <include ignore_missing="yes" prefix="default">conf.d</include>
+    -->
+
+    <!-- Force Fontconfig to ONLY look inside this directory -->
+    <dir>/usr/Qt-6.11/lib/fonts</dir>
+
+    <!-- Completely disable system-wide fallback directory caching -->
+    <cachedir>/var/cache/fontconfig</cachedir>
+
+    <!-- Fallback map to avoid system tracking lookups -->
+    <match target="pattern">
+        <edit name="family" mode="assign" binding="same">
+            <string>sans-serif</string>
+        </edit>
+    </match>
+</fontconfig>
+EOF
+
+mv /tmp/tmpfile ${OUTDIR}/isodir/usr/Qt-6.11/lib/fonts/fonts.conf
+cp ${OUTDIR}/isodir/usr/share/xml/fontconfig/fonts.dtd ${OUTDIR}/isodir/usr/Qt-6.11/lib/fonts/
+
 echo "=> Copying /etc files"
 cp -r ${CWD}/../others/etc_files/* ${OUTDIR}/isodir/etc/
 cp -r ${CWD}/../others/timidity ${OUTDIR}/isodir/etc/
@@ -210,6 +243,7 @@ menuentry "Layla OS" {
   module2 /boot/System.map "SYSTEM.MAP"
   module2 /boot/acpica.o "ACPICA"
   module2 /boot/vdso.so "VDSO"
+  module2 /boot/ath9k.o "ATH9K"
 }
 EOF
 
