@@ -122,21 +122,7 @@ int i8254x_init(struct pci_dev_t *pci)
     init_kernel_mutex(&dev->lock);
 
     //printk("bar0 0x%x\n", pci->bar[0]);
-
-#define BAR0_OFFSET             0x10
-
-    // determine the size of the BAR
-    bar0 = pci->bar[0];
-    pci_config_write_long(pci, BAR0_OFFSET, 0xffffffff);
-    dev->iosize = pci_config_read_long(pci, BAR0_OFFSET);
-    dev->iosize &= ~0xf;    // mask the lower 4 bits
-    dev->iosize = (~(dev->iosize) & 0xffffffff) + 1;     // invert and add 1
-    pci_config_write_long(pci, BAR0_OFFSET, bar0);
-    bar0 = pci_config_read_long(pci, BAR0_OFFSET);
-
-    printk("net: BAR0 " _XPTR_ ", iosize " _XPTR_ "\n", bar0, dev->iosize);
-
-#undef BAR0_OFFSET
+    dev->iosize = pci_get_io_size(pci, 0);
 
     // check whether I/O is memory-mapped or normal I/O
     if((pci->bar[0] & 0x1))
@@ -147,7 +133,8 @@ int i8254x_init(struct pci_dev_t *pci)
     else
     {
         // MMIO
-        bar0 = pci->bar[0] & ~0xf;
+        bar0 = pci_get_bar_addr(pci, 0);
+        bar0 &= ~0xf;
         dev->iobase = mmio_map(bar0, bar0 + dev->iosize);
         dev->mmio = 1;
     }
