@@ -90,7 +90,7 @@ extern struct mouse_state_t root_button_state;
 
 int maxopenfd;
 fd_set openfds;
-struct clientfd_t clientfds[NR_OPEN];
+struct clientfd_t clientfds[NR_TASK_OPEN_FILES];
 
 struct framebuffer_t vbe_framebuffer = { 0, };
 struct gc_t *gc;
@@ -2821,7 +2821,7 @@ void *conn_alive_checker(void *unused)
     {
         sleep(1);
         
-        for(i = 0; i < NR_OPEN; i++)
+        for(i = 0; i < NR_TASK_OPEN_FILES; i++)
         {
             if(clientfds[i].fd > 0)
             {
@@ -3286,7 +3286,7 @@ int main(int argc, char **argv)
             force_redraw_cursor(root_mouse_x, root_mouse_y);
         }
 
-        for(i = 0; i < NR_OPEN; i++)
+        for(i = 0; i < NR_TASK_OPEN_FILES; i++)
         {
             if(FD_ISSET(i, &rdfs) && clientfds[i].fd > 0)
             {
