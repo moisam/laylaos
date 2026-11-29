@@ -65,6 +65,8 @@
 #include <kernel/smp.h>
 #include <kernel/apic.h>
 #include <kernel/ksymtab.h>
+#include <kernel/usb.h>
+#include <kernel/usb_xhci.h>
 #include <mm/mmngr_virtual.h>
 #include <mm/mmngr_phys.h>
 #include <mm/kheap.h>
@@ -374,7 +376,7 @@ void kernel_main(unsigned long magic, unsigned long addr)
 
 void do_init(void)
 {
-    volatile struct task_t *ct = this_core->cur_task /* get_cur_task() */;
+    volatile struct task_t *ct = this_core->cur_task;
 
     sti();
 
@@ -391,16 +393,24 @@ void do_init(void)
     init_pcache();
 
     /*
+     * Kernel modules are loaded early during boot, so they cannot spawn
+     * worker threads yet until the tasking subsystem is fullly functional.
+     *
      * Force gcc to ignore the "void * to function pointer cast" warning
      */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 
-    void (*acpifunc)();
+    void (*modfunc)();
 
-    if((acpifunc = ksym_value("acpi_start_tasks")))
+    if((modfunc = ksym_value("acpi_start_tasks")))
     {
-        acpifunc();
+        modfunc();
+    }
+
+    if((modfunc = ksym_value("wlan_start_tasks")))
+    {
+        modfunc();
     }
 
 #pragma GCC diagnostic pop
@@ -425,8 +435,11 @@ void do_init(void)
 
     printk("cpu[%d]: Checking PCI buses..\n", this_core->cpuid);
     pci_check_all_buses();
+
     printk("cpu[%d]: Finished checking PCI buses..\n", this_core->cpuid);
     screen_refresh(NULL);
+
+    xhci_wait_for_enum_complete();
 
 #if 0
     // fork the disk read/write task AFTER enumerating PCI buses to avoid

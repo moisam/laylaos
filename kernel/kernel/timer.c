@@ -50,6 +50,8 @@
 
 unsigned long long ticks = 0;
 //unsigned long long prev_ticks = 0;
+unsigned long volatile ticks_for_modules = 0;
+unsigned long volatile *ticks_for_modules_ptr = &ticks_for_modules;
 unsigned long avenrun[3];
 
 
@@ -114,6 +116,7 @@ int early_timer_callback(struct regs *r, void *arg)
     UNUSED(arg);
 
     ticks++;
+    *ticks_for_modules_ptr = *ticks_for_modules_ptr + 1;
 
     monotonic_time.tv_nsec += NSECS_PER_TICK;
     
@@ -227,6 +230,7 @@ int bsp_timer_callback(struct regs *r, void *arg)
 	int schedule;
 
     ticks++;
+    *ticks_for_modules_ptr = *ticks_for_modules_ptr + 1;
     monotonic_time.tv_nsec += NSECS_PER_TICK;
 
     if(this_core->cpuid != 0)
@@ -244,10 +248,10 @@ int bsp_timer_callback(struct regs *r, void *arg)
 
     schedule = need_schedule();
     pic_send_eoi(IRQ_TIMER);
+    FIX_MONOTONIC();
 
     if(schedule)
     {
-        FIX_MONOTONIC();
         fix_limits_and_schedule();
     }
 

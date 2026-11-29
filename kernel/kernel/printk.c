@@ -41,6 +41,7 @@
 #include "nanoprintf.h"
 
 char global_printk_buf[4096];
+char *percpu_printk_buf[MAX_CORES][2];
 
 static volatile int currently_printing_cpu = -1;
 
@@ -69,8 +70,42 @@ int vprintk(const char *fmt, va_list args)
     }
     */
 
-    if(apic_running)
+    int is_irq = (this_core->flags & SMP_FLAG_SERVICING_IRQ);
+    int32_t cpuid = this_core->cpuid;
+
+    if(apic_running && percpu_printk_buf[cpuid][is_irq])
     {
+        uintptr_t s = int_off();
+
+        buf = percpu_printk_buf[cpuid][is_irq];
+        buf[0] = '\0';
+
+    	i = npf_vsnprintf(buf, PAGE_SIZE, fmt, args);
+
+    	if(i > 0)
+    	{
+            while(!__sync_bool_compare_and_swap(&currently_printing_cpu, -1, cpuid))
+            {
+                if(currently_printing_cpu == cpuid)
+                {
+                    unlock = 0;
+                    break;
+                }
+
+                __asm__ __volatile__("pause":::"memory");
+            }
+
+            twritestr(buf);
+
+            if(unlock)
+            {
+                __atomic_store_n(&currently_printing_cpu, -1, __ATOMIC_RELEASE);
+            }
+        }
+
+        int_on(s);
+
+        /*
         if(!(buf = kmalloc(2048)))
         {
             __asm__ __volatile__("xchg %%bx, %%bx"::);
@@ -104,6 +139,7 @@ int vprintk(const char *fmt, va_list args)
         }
 
         kfree(buf);
+        */
     }
     else
     {

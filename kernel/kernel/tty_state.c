@@ -77,7 +77,9 @@ void save_tty_state(struct tty_t *tty)
     // VGA tty (the framebuffer device)
     tty->saved_state.fb_fgcolor = tty->fb_fgcolor;
     tty->saved_state.fb_bgcolor = tty->fb_bgcolor;
-    
+    tty->saved_state.fb_resolved_fg = tty->fb_resolved_fg;
+    tty->saved_state.fb_resolved_bg = tty->fb_resolved_bg;
+
     //save_screen(tty);
 }
 
@@ -102,7 +104,9 @@ void restore_tty_state(struct tty_t *tty)
     // VGA tty (the framebuffer device)
     tty->fb_fgcolor = tty->saved_state.fb_fgcolor;
     tty->fb_bgcolor = tty->saved_state.fb_bgcolor;
-    
+    tty->fb_resolved_fg = tty->saved_state.fb_resolved_fg;
+    tty->fb_resolved_bg = tty->saved_state.fb_resolved_bg;
+
     restore_screen(tty);
 }
 

@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2025 (c)
+ *    Copyright 2025, 2026 (c)
  * 
  *    file: ioapic.c
  *    This file is part of LaylaOS.
@@ -43,40 +43,10 @@
 #define IOAPIC_REG_IOAPIC_ARB       0x02
 #define IOAPIC_REG_IOREDTBL         0x10
 
-/*
-// delivery modes
-#define IOAPIC_DELIVERY_MODE_FIX    0x00
-#define IOAPIC_DELIVERY_MODE_LOW    0x01
-#define IOAPIC_DELIVERY_MODE_SMI    0x02
-#define IOAPIC_DELIVERY_MODE_NMI    0x04
-#define IOAPIC_DELIVERY_MODE_INIT   0x05
-#define IOAPIC_DELIVERY_MODE_EXTINT 0x06
-
-// destination modes
-#define IOAPIC_DEST_PHYSICAL        0x00
-#define IOAPIC_DEST_LOGICAL         0x01
-*/
-
 
 int ioapic_count = 0;
 
 struct ioapic_t ioapics[MAX_IOAPIC];
-
-/*
-struct ioapic_redirect_ent_t
-{
-    uint64_t vector:8;
-    uint64_t delivery_mode:3;
-    uint64_t dest_mode:1;
-    uint64_t delivery_status:1;
-    uint64_t pin_polarity:1;
-    uint64_t remote_irr:1;
-    uint64_t trigger_mode:1;
-    uint64_t mask:1;
-    uint64_t resesrved:39;
-    uint64_t dest:8;
-} __attribute__ ((packed));
-*/
 
 union ioapic_redirect_ent_t
 {
@@ -156,36 +126,6 @@ void ioapic_set_redirect_ent(int index, uint8_t irq, uint64_t redir)
 }
 
 
-/*
-void ioapic_enable_irq(uint32_t i, uint8_t vect)
-{
-    uint64_t v = ioapic_get_redirect_ent(i);
-    struct ioapic_redirect_ent_t *redir = (struct ioapic_redirect_ent_t *)&v;
-
-    redir->vector = vect;
-    redir->delivery_mode = IOAPIC_DELIVERY_MODE_FIX;
-    redir->dest_mode = IOAPIC_DEST_PHYSICAL;
-    redir->mask = 0;
-    redir->dest = 0;
-
-    ioapic_set_redirect_ent(i, v);
-    printk("ioapic: mapped IRQ %d to interrupt %d\n", i, vect);
-}
-
-
-void ioapic_disable_irq(uint32_t i)
-{
-    uint64_t v = ioapic_get_redirect_ent(i);
-    struct ioapic_redirect_ent_t *redir = (struct ioapic_redirect_ent_t *)&v;
-
-    redir->mask = 1;
-
-    ioapic_set_redirect_ent(i, v);
-    printk("ioapic: disabled IRQ %d\n", i);
-}
-*/
-
-
 static int ioapic_from_gsi(uint32_t irq_base)
 {
     int i;
@@ -221,7 +161,9 @@ void ioapic_create_redirect(uint8_t irq_id, uint32_t irq_base,
         kpanic("*****\n");
     }
 
-    if(!!redir.mask == !enable)
+    uint8_t target_lapicid = processor_local_data[cpu].lapicid;
+
+    if(!enable && redir.mask)
     {
         return;
     }
@@ -235,47 +177,15 @@ void ioapic_create_redirect(uint8_t irq_id, uint32_t irq_base,
     redir.pin_polarity = !!(flags & IOAPIC_ACTIVE_LOW);
     redir.trigger_mode = !!(flags & IOAPIC_LEVEL_TRIGGER);
     redir.mask = !enable;
-    redir.dest = processor_local_data[cpu].lapicid;           // XXX:
+    redir.dest = target_lapicid;
 
     v = (uint64_t)redir.low_byte | ((uint64_t)redir.high_byte << 32);
 
     ioapic_set_redirect_ent(ioapic_target, irq_off, v);
 
-    //printk("ioapic: mapped IRQ %d to interrupt %d (apic %d, off %d)\n", redir.interrupt, irq_base, ioapic_target, irq_off);
-    printk("ioapic: mapped IRQ %d to interrupt %d\n", irq_id, irq_base);
-
-    /*
-    union ioapic_redirect_ent_t ent;
-    int ioapic_target = ioapic_from_gsi(irq_base);
-    uint32_t irq_off, target_io_off, reg;
-
-    ent.interrupt = irq_id;
-
-    if(flags & IOAPIC_ACTIVE_LOW)
-    {
-        ent.pin_polarity = 1;
-    }
-
-    if(flags & IOAPIC_LEVEL_TRIGGER)
-    {
-        ent.trigger_mode = 1;
-    }
-
-    ent.mask = !enable;
-    ent.dest = processor_local_data[cpu].lapicid;           // XXX:
-
-    irq_off = irq_base - ioapics[ioapic_target].irq_base;
-    target_io_off = irq_off * 2;
-    reg = IOAPIC_REG_IOREDTBL + target_io_off;
-
-    *(volatile uint32_t *)(ioapics[ioapic_target].virt_base + IOAPIC_REGSEL) = reg;
-    *(volatile uint32_t *)(ioapics[ioapic_target].virt_base + IOAPIC_REGWIN) = ent.low_byte;
-
-    *(volatile uint32_t *)(ioapics[ioapic_target].virt_base + IOAPIC_REGSEL) = reg + 1;
-    *(volatile uint32_t *)(ioapics[ioapic_target].virt_base + IOAPIC_REGWIN) = ent.high_byte;
-
     //printk("ioapic: mapped IRQ %d to interrupt %d\n", irq_id, irq_base);
-    */
+    printk("ioapic: mapped IRQ %d to interrupt %d (cpu %d, lapic %u)\n",
+           irq_id, irq_base, cpu, target_lapicid);
 }
 
 
@@ -292,44 +202,71 @@ static void ioapic_redirect_irq_to_cpu(int cpuid, uint8_t irq, uint16_t enable_f
 }
 
 
+void ioapic_enable_irq_on_cpu(uint32_t i, int cpu_idx, uint16_t enable_flags)
+{
+    int total = (online_processor_count > 0 && online_processor_count <= MAX_CORES) ? 
+                                online_processor_count : 1;
+
+    if(cpu_idx < 0 || cpu_idx >= total)
+    {
+        cpu_idx = 0;
+    }
+
+    printk("ioapic: enabling IRQ %u on cpu %d (lapic %u)\n",
+           i, cpu_idx, processor_local_data[cpu_idx].lapicid);
+    ioapic_redirect_irq_to_cpu(cpu_idx, i, enable_flags, 1);
+}
+
+
+static int ioapic_pick_cpu_round_robin(void)
+{
+    static volatile int next_cpu = 0;
+    int total = (online_processor_count > 0 && online_processor_count <= MAX_CORES) ? 
+                                online_processor_count : 1;
+    int chosen = __atomic_fetch_add(&next_cpu, 1, __ATOMIC_RELAXED) % total;
+
+    if(chosen < 0)
+    {
+        chosen = 0;
+    }
+
+    return chosen;
+}
+
+
 void ioapic_enable_irq(uint32_t i, uint16_t enable_flags)
 {
-    printk("ioapic: enabling IRQ %d\n", i);
-    ioapic_redirect_irq_to_cpu(lapic_cur_cpu(), i, enable_flags, 1);
+    //printk("ioapic: enabling IRQ %d\n", i);
+    //ioapic_redirect_irq_to_cpu(lapic_cur_cpu(), i, enable_flags, 1);
+    int cpu_idx = ioapic_pick_cpu_round_robin();
+    ioapic_enable_irq_on_cpu(i, cpu_idx, enable_flags);
 }
 
 
 void ioapic_disable_irq(uint32_t i)
 {
-    printk("ioapic: disabling IRQ %d\n", i);
-    ioapic_redirect_irq_to_cpu(lapic_cur_cpu(), i, 0, 0);
-}
+    //printk("ioapic: disabling IRQ %d\n", i);
+    //ioapic_redirect_irq_to_cpu(lapic_cur_cpu(), i, 0, 0);
+    uint32_t gsi = (i < 16 && irq_redir[i].gsi != 0xFFFFFFFF) ? irq_redir[i].gsi : i;
+    int ioapic_target = ioapic_from_gsi(gsi);
+    uint32_t irq_off = gsi - ioapics[ioapic_target].irq_base;
+    uint64_t v = ioapic_get_redirect_ent(ioapic_target, (uint8_t)irq_off);
+    union ioapic_redirect_ent_t redir;
 
+    redir.low_byte = (uint32_t)(v & 0xFFFFFFFFULL);
+    redir.high_byte = (uint32_t)((v >> 32) & 0xFFFFFFFFULL);
 
-/*
-void ioapic_redirect_legacy_irqs(void)
-{
-    volatile int i;
-
-    for(i = 0; i < 16; i++)
+    if(redir.mask)
     {
-        if(i == 2)
-        {
-            continue;
-        }
-
-        if(irq_redir[i].gsi != 0xFFFFFFFF)
-        {
-            ioapic_create_redirect(i + 0x20, irq_redir[i].gsi, 
-                                   irq_redir[i].flags, 0, 1);
-        }
-        else
-        {
-            ioapic_create_redirect(i + 0x20, i, 0, 0, 1);
-        }
+        return;
     }
+
+    redir.mask = 1;
+    v = (uint64_t)redir.low_byte | ((uint64_t)redir.high_byte << 32);
+    ioapic_set_redirect_ent(ioapic_target, (uint8_t)irq_off, v);
+
+    printk("ioapic: disabled IRQ %u (gsi %u)\n", i, gsi);
 }
-*/
 
 
 void ioapic_add(uint32_t int_base, uint32_t phys_base)
@@ -386,22 +323,75 @@ void ioapic_add(uint32_t int_base, uint32_t phys_base)
 }
 
 
-/*
-void ioapic_init(uintptr_t phys_base)
+static int ioapic_next_online_cpu(int start_idx)
 {
-    uint32_t i;
+    int idx;
 
-    // disable interrupts
-    for(i = 0; i < ioapic_get_irqs(); i++)
+    if(online_processor_bitmap == 0)
     {
-        uint64_t v = ioapic_get_redirect_ent(i);
-        struct ioapic_redirect_ent_t *redir = (struct ioapic_redirect_ent_t *)&v;
-
-        redir->mask = 1;
-        ioapic_set_redirect_ent(i, v);
+        return 0;
     }
 
-    printk("ioapic: disabled all redirections\n");
+    for(int offset = 0; offset < MAX_CORES; offset++)
+    {
+        idx = (start_idx + offset) % MAX_CORES;
+
+        if(online_processor_bitmap & (1U << idx))
+        {
+            return idx;
+        }
+    }
+
+    return 0;
 }
-*/
+
+
+void ioapic_rebalance_irqs(void)
+{
+    int next_cpu_cursor = 1; // start on an AP (cpu 1) when available
+
+    for(int a = 0; a < ioapic_count; a++)
+    {
+        for(uint32_t pin = 0; pin < ioapics[a].max_redirect; pin++)
+        {
+            uint32_t gsi = ioapics[a].irq_base + pin;
+            uint64_t raw = ioapic_get_redirect_ent(a, (uint8_t)pin);
+            union ioapic_redirect_ent_t redir;
+
+            redir.low_byte = (uint32_t)(raw & 0xFFFFFFFFULL);
+            redir.high_byte = (uint32_t)((raw >> 32) & 0xFFFFFFFFULL);
+
+            // Only move entries that are currently unmasked and not hanging
+            if(redir.mask || redir.remote_irr)
+            {
+                continue;
+            }
+
+            // Skip PIC cascade (IRQ 2) and keep timer single-sourced
+            if(gsi == 2 || redir.interrupt == (IRQ_TIMER + 32))
+            {
+                continue;
+            }
+
+            int target_cpu = ioapic_next_online_cpu(next_cpu_cursor);
+            next_cpu_cursor = (target_cpu + 1) % MAX_CORES;
+
+            // Mask before updating 64-bit redirection entry, then restore mask=0
+            union ioapic_redirect_ent_t masked = redir;
+            masked.mask = 1;
+            ioapic_set_redirect_ent(a, (uint8_t)pin,
+                                    (uint64_t)masked.low_byte |
+                                    ((uint64_t)masked.high_byte << 32));
+
+            redir.dest = processor_local_data[target_cpu].lapicid;
+            redir.mask = 0;
+            ioapic_set_redirect_ent(a, (uint8_t)pin,
+                                    (uint64_t)redir.low_byte |
+                                    ((uint64_t)redir.high_byte << 32));
+
+            printk("ioapic: rebalanced GSI %u (vec %u) -> cpu %d (lapic %u)\n",
+                   gsi, redir.interrupt, target_cpu, redir.dest);
+        }
+    }
+}
 

@@ -61,316 +61,170 @@ int spurious_callback(struct regs *r, void *arg)
 }
 
 
-#if 0
-
-unsigned long long get_tscMHz(void)
+static inline void lapic_mmio_write(uint32_t reg, uint32_t val)
 {
-    unsigned long long end, start;
-    static unsigned long long tsc = 0;
-    volatile uint8_t k;
-
-    //printk("get_tscMHz: tsc %llu\n", tsc);
-
-    if(tsc)
-    {
-        return tsc;
-    }
-
-    k = inb(0x61);
-    k &= 0xDD;
-    k |= 0x01;
-    outb(0x61, k);
-
-    outb(0x43, 0xb2);
-
-    // 1193180/100 Hz = 11931 = 2e9bh
-    outb(0x42, 0x9b);   // MSB to Channel 2 data port
-    k = inb(0x60);      // short delay
-    outb(0x42, 0x2e);   // LSB to Channel 2 data port
-    k = inb(0x60);      // short delay
-
-    // Reset PIT one-shot counter (start counting)
-    k = inb(0x61);
-    k &= 0xde;
-    outb(0x61, k);      // gate low
-    k |= 1;
-    outb(0x61, k);      // gate high
-
-    k = inb(0x61);
-
-    start = rdtsc();
-
-    // Now wait until PIT counter reaches zero
-    //printk("apic: loop -- k 0x%x\n", k);
-
-    if((k & 0x20) == 0)
-    {
-        while((k & 0x20) == 0)
-        {
-            //i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-            k = inb(0x61);
-            //printk("apic: loop -- counter value %u, k 0x%x\n", i, k);
-        }
-    }
-    else
-    {
-        while((k & 0x20) != 0)
-        {
-            //i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-            k = inb(0x61);
-            //printk("apic: loop -- counter value %u, k 0x%x\n", i, k);
-        }
-    }
-
-    end = rdtsc();
-    tsc = (end - start) / 10000;
-
-    if(!tsc)
-    {
-        tsc = 2000;
-    }
-
-    return tsc;
+    *((volatile uint32_t *)(lapic_virt + reg)) = val;
 }
 
 
-uint8_t getsecfromcmos()
+static inline uint32_t lapic_mmio_read(uint32_t reg)
 {
-    outb(0x70,0);
-    return inb(0x71);
+    return *((volatile uint32_t *)(lapic_virt + reg));
 }
 
-#endif
 
+static inline void pit_delay_port80(void)
+{
+    outb(0x80, 0);
+}
+
+
+static uint32_t lapic_calibrate_one_pass(int timer_irq, uint16_t pit_count)
+{
+    uint8_t p61;
+    uint32_t cur;
+
+    // divider = 16
+    lapic_mmio_write(LAPIC_REG_DIVIDE_CONFIG, 3);
+
+    // one-shot mode, masked during calibration so timer IRQ doesn't fire mid-measure
+    lapic_mmio_write(LAPIC_REG_LVT_TIMER, (uint32_t)timer_irq | APIC_LVT_MASKED);
+
+    // ensure PIT Channel 2 gate is low (bit 0 = 0) and speaker output is off (bit 1 = 0)
+    p61 = inb(0x61);
+    outb(0x61, (uint8_t)(p61 & ~0x03));
+    pit_delay_port80();
+
+    // channel 2, lobyte/hibyte, Mode 0 (interrupt on terminal count), binary
+    outb(0x43, 0xB0);
+    pit_delay_port80();
+    outb(0x42, (uint8_t)(pit_count & 0xFF));
+    pit_delay_port80();
+    outb(0x42, (uint8_t)((pit_count >> 8) & 0xFF));
+    pit_delay_port80();
+
+    // load max count into LAPIC timer and assert PIT Channel 2 gate high (bit 0 = 1)
+    lapic_mmio_write(LAPIC_REG_INIT_COUNT, 0xFFFFFFFFU);
+    p61 = inb(0x61);
+    outb(0x61, (uint8_t)((p61 & ~0x02) | 0x01));
+
+    // wait for Channel 2 OUT (bit 5 of port 0x61) to assert
+    while((inb(0x61) & 0x20) == 0)
+    {
+        __asm__ __volatile__("pause" ::: "memory");
+    }
+
+    // read current counter before stopping timer
+    cur = lapic_mmio_read(LAPIC_REG_CUR_COUNT);
+    lapic_mmio_write(LAPIC_REG_LVT_TIMER, APIC_DISABLE);
+
+    // gate Channel 2 low again
+    p61 = inb(0x61);
+    outb(0x61, (uint8_t)(p61 & ~0x01));
+
+    return 0xFFFFFFFFU - cur;
+}
+
+static uint32_t lapic_calibrate_window(int timer_irq, uint16_t pit_count, uint32_t scale_to_10ms_div)
+{
+    uint64_t sum = 0;
+    uint32_t valid = 0;
+    uint32_t min_valid = 1600U * scale_to_10ms_div;
+
+    for(int pass = 0; pass < 3; pass++)
+    {
+        uint32_t delta = lapic_calibrate_one_pass(timer_irq, pit_count);
+        printk("lapic: pit=%u pass %d delta = %u\n", pit_count, pass + 1, delta);
+
+        if(delta >= min_valid)
+        {
+            sum += delta;
+            valid++;
+        }
+    }
+
+    if(valid == 0)
+    {
+        return 0;
+    }
+
+    return (uint32_t)((sum / valid) / scale_to_10ms_div);
+}
 
 void lapic_timer_init(int timer_irq)
 {
     uint32_t i;
-    uint64_t j;
-    volatile uint8_t k;
+    uint64_t msr;
 
-    /*
-	unsigned long eax, ebx, ecx, edx;
-	cpuid(0x16, eax, ebx, ecx, edx);
-	printk("apic: eax %lx, ebx %lx, ecx %lx, edx %lx\n", eax, ebx, ecx, edx);
-
-    if(eax)
+    if(!lapic_virt)
     {
-        unsigned long base = eax;
-    	cpuid(0x15, eax, ebx, ecx, edx);
+        printk("apic: lapic_virt is NULL\n");
+        return;
+    }
 
-        if(eax && ebx)
-        {
-            i = (base * 1000000 * eax / ebx) / PIT_FREQUENCY;
-            printk("apic: frequency %u ticks\n", i);
-        }
+    printk("apic: irq %d\n", timer_irq);
+
+    // initialize LAPIC to a well-known state
+    lapic_mmio_write(LAPIC_REG_DEST_FORMAT, 0xFFFFFFFFU);
+    i = lapic_mmio_read(LAPIC_REG_LOGICAL_DEST);
+    i &= 0x00FFFFFFU;
+    i |= 1U;
+    lapic_mmio_write(LAPIC_REG_LOGICAL_DEST, i);
+
+    lapic_mmio_write(LAPIC_REG_LVT_TIMER, APIC_DISABLE);
+    lapic_mmio_write(LAPIC_REG_LVT_PERF_MONITOR, APIC_NMI);
+    lapic_mmio_write(LAPIC_REG_LVT_LINT0, APIC_DISABLE);
+    lapic_mmio_write(LAPIC_REG_LVT_LINT1, APIC_DISABLE);
+    lapic_mmio_write(LAPIC_REG_TASK_PRIO, 0);
+
+    // enable LAPIC globally in MSR
+    msr = rdmsr(IA32_APIC_BASE_MSR);
+    msr |= IA32_APIC_BASE_ENABLE;
+    wrmsr(IA32_APIC_BASE_MSR, msr);
+
+    // software-enable LAPIC and set spurious vector
+    lapic_mmio_write(LAPIC_REG_SPURIOUS_INT_VECT, APIC_SW_ENABLE | 0xFFU);
+
+    //uint32_t norm_10ms = lapic_calibrate_window(timer_irq, PIT_COUNT_10MS, 1U);
+    //uint32_t norm_20ms = lapic_calibrate_window(timer_irq, PIT_COUNT_20MS, 2U);
+    uint32_t norm_50ms = lapic_calibrate_window(timer_irq, PIT_COUNT_50MS, 5U);
+
+    //printk("lapic: normalized 10ms counts -> 10ms=%u, 20ms=%u, 50ms=%u\n",
+    //       norm_10ms, norm_20ms, norm_50ms);
+    printk("lapic: normalized 10ms counts -> 50ms=%u\n", norm_50ms);
+
+    // pick norm_50ms (or norm_20ms) once verified; fall back if a window returned 0
+    if(norm_50ms > 0)
+    {
+        i = norm_50ms;
+    }
+    /*
+    else if(norm_20ms > 0)
+    {
+        i = norm_20ms;
+    }
+    else if(norm_10ms > 0)
+    {
+        i = norm_10ms;
     }
     */
-
-    printk("lapic_timer_init: irq %d\n", timer_irq);
-
-    // Initialize LAPIC to a well known state
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_DEST_FORMAT)) = 0xFFFFFFFF;
-    i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LOGICAL_DEST));
-    i &= 0x00FFFFFF;
-    i |= 1;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LOGICAL_DEST)) = i;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = APIC_DISABLE;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_PERF_MONITOR)) = APIC_NMI;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_LINT0)) = APIC_DISABLE;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_LINT1)) = APIC_DISABLE;
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_TASK_PRIO)) = 0;
-
-    //printk("[%d] LDR %x\n", lapic_cur_cpu(), *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LOGICAL_DEST)));
-
-    // Enable LAPIC
-    // Global enable
-    j = rdmsr(IA32_APIC_BASE_MSR);
-    j |= (1 << 11);
-    wrmsr(IA32_APIC_BASE_MSR, j);
-
-    // Software enable, map spurious interrupt to dummy isr
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_SPURIOUS_INT_VECT)) = 
-                                                        APIC_SW_ENABLE + 0xFF;
-
-    // Map APIC timer to an interrupt, and by that enable it in one-shot mode
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = timer_irq;
-
-
-#if 0
-    // Due to issues with miscalculated timer frequency on QEmu, I switched
-    // to this code, which times APIC using the TSC. It is based on the code
-    // in ToaruOS.
-    printk("apic: checking timer frequency\n");
-
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_DIVIDE_CONFIG)) = 1;
-
-    unsigned long long before = rdtsc();
-
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_INIT_COUNT)) = 1000000;
-
-    while(*((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT)))
-    {
-        ;
-    }
-
-    unsigned long long after = rdtsc();
-    unsigned long long t = 10000000000UL / ((after - before) / get_tscMHz());
-
-    // Stop APIC timer
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = APIC_DISABLE;
-
-    printk("apic: frequency %llu ticks\n", t);
-    //screen_refresh(NULL);
-    for(;;);
-
-    // Finally re-enable timer in periodic mode
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = timer_irq | APIC_PERIODIC;
-
-    // Set divide value register again
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_DIVIDE_CONFIG)) = 1;
-
-    // Now i holds appropriate number of ticks, use it as APIC timer 
-    // counter initializer
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_INIT_COUNT)) = t;
-
-    printk("apic: timer enabled\n");
-#endif
-
-    // Set up divide value to 16
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_DIVIDE_CONFIG)) = 3;
-
-    // Initialize PIT Channel 2 in one-shot mode.
-    // Waiting 1 sec could slow down boot time considerably,
-    // so we'll wait 1/100 sec, and multiply the counted ticks.
-    k = inb(0x61);
-    k &= 0xdd;
-    k |= 1;
-    outb(0x61, k);
-
-    // Write to the PIT Mode/Command register. The value 0xb2 means:
-    //   Select Channel 2 (bits 6 & 7)
-    //   Access mode: lobyte/hibyte (bits 4 & 5)
-    //   Mode 1 (hardware re-triggerable one-shot) (bits 1 to 3)
-    //   BCD/Binary mode (bit 0)
-    outb(0x43, 0xb2);
-
-    // Reset APIC timer (set counter to -1)
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_INIT_COUNT)) = 0xFFFFFFFF;
-
-    // 1193180/100 Hz = 11931 = 2e9bh
-    outb(0x42, 0x9b);   // LSB to Channel 2 data port
-    k = inb(0x60);      // short delay
-    outb(0x42, 0x2e);   // MSB to Channel 2 data port
-    k = inb(0x60);      // short delay
-
-    // Reset PIT one-shot counter (start counting)
-    k = inb(0x61);
-    k &= 0xde;
-    outb(0x61, k);      // gate low
-    k |= 1;
-    outb(0x61, k);      // gate high
-
-    k = inb(0x61);
-
-    // Now wait until PIT counter reaches zero
-    //printk("apic: loop -- k 0x%x\n", k);
-
-    if((k & 0x20) == 0)
-    {
-        while((k & 0x20) == 0)
-        {
-            //i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-            k = inb(0x61);
-            //printk("apic: loop1 -- counter value %x, k 0x%x\n", i, k);
-        }
-    }
     else
     {
-        while((k & 0x20) != 0)
-        {
-            //i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-            k = inb(0x61);
-            //printk("apic: loop2 -- counter value %x, k 0x%x\n", i, k);
-        }
+        printk("lapic: all calibration windows low, using fallback 1600\n");
+        i = 1600U;
     }
 
-    // Stop APIC timer
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = APIC_DISABLE;
-
-    // Now do the math...
-    // Get current counter value
-    i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-    printk("apic: counter value %u\n", i);
-
-    // It is counted down from -1, make it positive
-    i = (0xFFFFFFFF - i) + 1;
-    printk("apic: counter value +ve %u\n", i);
-
-    /*
-    // We used divide value different than 1, so now we have to multiply 
-    // the result by 16
-    i <<= 4;
-    printk("apic: counter value << 4 = %u\n", i);
-
-    // Moreover, PIT did not wait a whole sec, only a fraction, so multiply 
-    // by that too
-    i *= 100;
-    printk("apic: counter value * 100 = %u\n", i);
-
-    // Now calculate timer counter value of your choice.
-    // This means that tasks will be preempted PIT_FREQUENCY times in a second
-    // (currently defined as 100).
-    i /= PIT_FREQUENCY;
-    printk("apic: counter value / 100 = %u\n", i);
-
-    // Again, we did not use divide value of 1
-    i >>= 4;
-    printk("apic: counter value >> 4 =  %u\n", i);
-    */
-
-    // Sanity check, min 16
-    if(i < 1600)
+    if(PIT_FREQUENCY > 0 && PIT_FREQUENCY != 100)
     {
-        printk("apic: calculated frequency %u is too low.. fixing\n", i);
-        i = 1600;
+        uint64_t scaled = ((uint64_t)i * 100ULL) / (uint64_t)PIT_FREQUENCY;
+        i = (scaled > 0 && scaled <= 0xFFFFFFFFULL) ? (uint32_t)scaled : 1600U;
     }
 
-    printk("apic: frequency %u ticks\n", i);
+    printk("lapic: timer reload value = %u ticks\n", i);
 
-    /*
-    k=getsecfromcmos();
-    while(k==getsecfromcmos());  //wait for change
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_INIT_COUNT)) = 0xFFFFFFFF;
-    k=getsecfromcmos();
-    while(k==getsecfromcmos());  //wait for change
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = APIC_DISABLE;
-    i = *((volatile uint32_t *)(lapic_virt + LAPIC_REG_CUR_COUNT));
-    printk("apic: counter value %u\n", i);
-    i = (0xFFFFFFFF - i) + 1;
-    printk("apic: counter value +ve %u\n", i);
-    i <<= 4;
-    printk("apic: counter value << 4 = %u\n", i);
-    i /= PIT_FREQUENCY;
-    printk("apic: counter value / 100 = %u\n", i);
-    i >>= 4;
-    printk("apic: counter value >> 4 =  %u\n", i);
-
-    screen_refresh(NULL);
-    for(;;);
-    */
-
-    // Set divide value register again
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_DIVIDE_CONFIG)) = 3;
-
-    // Finally re-enable timer in periodic mode
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_LVT_TIMER)) = timer_irq | APIC_PERIODIC;
-
-    // Now i holds appropriate number of ticks, use it as APIC timer 
-    // counter initializer
-    *((volatile uint32_t *)(lapic_virt + LAPIC_REG_INIT_COUNT)) = i;
-
-
+    lapic_mmio_write(LAPIC_REG_DIVIDE_CONFIG, 3);
+    lapic_mmio_write(LAPIC_REG_LVT_TIMER, (uint32_t)timer_irq | APIC_PERIODIC);
+    lapic_mmio_write(LAPIC_REG_INIT_COUNT, i);
 
     apic_running = 1;
 }
@@ -419,7 +273,7 @@ void apic_init(void)
 
     // we enabled these early on via the PIC, but now that we have APIC 
     // running, we need to redirect and enable them
-    ioapic_enable_irq(IRQ_TIMER, 0);
+    //ioapic_enable_irq(IRQ_TIMER, 0);
     ioapic_enable_irq(IRQ_MOUSE, 0);
     ioapic_enable_irq(IRQ_KBD, 0);
     ioapic_enable_irq(9, IOAPIC_LEVEL_TRIGGER|IOAPIC_ACTIVE_LOW);

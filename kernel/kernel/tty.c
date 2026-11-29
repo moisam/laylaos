@@ -56,6 +56,7 @@
 #include <gui/fb.h>
 
 #include "tty_inlines.h"
+#include "../gui/memops.h"
 
 #define toupper(c)	((c) - 0x20 * (((c) >= 'a') && ((c) <= 'z')))
 #define tolower(c)	((c) + 0x20 * (((c) >= 'A') && ((c) <= 'Z')))
@@ -117,7 +118,10 @@ int tty_alloc_buffer(struct tty_t *tty, int buf_index)
         return -ENOMEM;
     }
 
-    A_memset(tty->buf[buf_index], 0, max_ttyw * max_ttyh * 2);
+    //A_memset(tty->buf[buf_index], 0, max_ttyw * max_ttyh * 2);
+    memset16(tty->buf[buf_index],
+             vga_entry(' ', make_color(COLOR_LIGHT_GREY, COLOR_BLACK)),
+             max_ttyw * max_ttyh);
 
     if(!(tty->cellattribs[buf_index] = kmalloc(max_ttyw * max_ttyh)))
     {
@@ -127,25 +131,6 @@ int tty_alloc_buffer(struct tty_t *tty, int buf_index)
     }
 
     A_memset(tty->cellattribs[buf_index], 0, max_ttyw * max_ttyh);
-
-    /*
-    if(!(tty->buf[buf_index] = kmalloc(VGA_MEMORY_SIZE(tty))))
-    {
-        return -ENOMEM;
-    }
-
-    A_memset(tty->buf[buf_index], 0, VGA_MEMORY_SIZE(tty));
-
-    if(!(tty->cellattribs[buf_index] =
-                kmalloc(tty->vga_width * tty->vga_height)))
-    {
-        kfree(tty->buf[buf_index]);
-        tty->buf[buf_index] = NULL;
-        return -ENOMEM;
-    }
-
-    A_memset(tty->cellattribs[buf_index], 0, tty->vga_width * tty->vga_height);
-    */
 
     return 0;
 }
@@ -487,7 +472,7 @@ ssize_t ttyx_read(struct file_t *f, off_t *pos,
     }
     
     // time out is in 1/10th of a second
-    time = tty->termios.c_cc[VTIME] * 10 * PIT_FREQUENCY;
+    time = (tty->termios.c_cc[VTIME] * PIT_FREQUENCY) / 10;
     
     // minimum chars to read
     min = tty->termios.c_cc[VMIN];

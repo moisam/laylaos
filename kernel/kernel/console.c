@@ -57,8 +57,6 @@
 uint8_t tty1_cellattribs[STANDARD_VGA_WIDTH * STANDARD_VGA_HEIGHT];
 
 // function prototypes
-extern void *memsetw(void* bufptr, int value, size_t size);
-
 extern void tty_init_queues(int i);
 
 static void ega_move_cur(struct tty_t *tty);
@@ -117,7 +115,6 @@ void console_init(void)
     ttytab[1].flags = TTY_FLAG_ACTIVE | TTY_FLAG_AUTOWRAP;
 
     ttytab[1].cellattribs[0] = tty1_cellattribs;
-    //A_memset(ttytab[1].cellattribs, 0, ttytab[1].vga_width * ttytab[1].vga_height);
     
     // set our functions
     erase_display = ega_erase_display;
@@ -233,16 +230,15 @@ void ega_scroll_up(struct tty_t *tty, uint32_t width,
     {
         A_memcpy(dest, src, count);
     }
-    
+
     // Reset last line to spaces
-    //memsetw(dest, vga_entry(' ', tty->color), width);
     memset16(dest, vga_entry(' ', tty->color), width);
 
     // Now scroll their attributes
     uint8_t *adest = ACTIVE_CELLATTRIBS(tty) + (row * width);
     uint8_t *asrc = ACTIVE_CELLATTRIBS(tty) + ((row + 1) * width);
     uint8_t *aend = ACTIVE_CELLATTRIBS(tty) + ((height - 1) * width);
-    
+
     for( ; adest < aend; asrc += width, adest += width)
     {
         A_memcpy(adest, asrc, width);
@@ -273,7 +269,6 @@ void ega_scroll_down(struct tty_t *tty, uint32_t width, uint32_t height)
     }
     
     // Reset last line to spaces
-    //memsetw(dest, vga_entry(' ', tty->color), width);
     memset16(dest, vga_entry(' ', tty->color), width);
 
     // Now scroll their attributes
@@ -871,8 +866,9 @@ static void ega_tputchar(struct tty_t *tty, char c)
     // fonts for bold and regular text. When we switch virtual consoles, we
     // need to save this info somewhere. We use a separate struct to store
     // this information for each cell.
-    uint8_t flags = ((tty->attribs & ATTRIB_BOLD) ? CELL_FLAG_BOLD : 0) |
-                    CELL_FLAG_CHARSET_LATIN;
+    uint8_t flags = (tty->attribs & 0xf) | CELL_FLAG_CHARSET_LATIN;
+    //uint8_t flags = ((tty->attribs & ATTRIB_BOLD) ? CELL_FLAG_BOLD : 0) |
+    //                CELL_FLAG_CHARSET_LATIN;
 
     // line feed, vertical tab, and form feed
     if(c == LF || c == VT || c == FF)

@@ -55,8 +55,9 @@ int fork_wait = 0;
 static struct task_t *dup_task(struct task_t *parent, int share_parent_structs)
 {
     int i;
+    int flags = share_parent_structs ? 0 : TASK_ALLOC_COMMON_STRUCTS;
     pid_t pid;
-    struct task_t *new_task = task_alloc();
+    struct task_t *new_task = task_alloc(flags);
 
     if(!new_task)
     {
@@ -75,31 +76,26 @@ static struct task_t *dup_task(struct task_t *parent, int share_parent_structs)
     
     /* for starters, copy the parent task to the child */
     A_memcpy((void *)new_task, (void *)parent, sizeof(struct task_t));
-    
-    /* now restore the saved pointers */
-    new_task->ofiles = files;
-    new_task->fs = fs;
-    new_task->sig = sig;
-    new_task->threads = threads;
-    new_task->common = common;
 
     if(parent->exe_path)
     {
         new_task->exe_path = 
                     kernel_strdup(parent->exe_path, strlen(parent->exe_path));
     }
-    
+
     init_kernel_mutex(&new_task->task_mutex);
 
     if(share_parent_structs)
     {
         new_task->parent = parent->parent;
 
+        /*
         kfree(new_task->ofiles);
         kfree(new_task->fs);
         kfree(new_task->sig);
         kfree(new_task->threads);
         kfree(new_task->common);
+        */
         
         new_task->ofiles = parent->ofiles;
         new_task->fs = parent->fs;
@@ -121,6 +117,13 @@ static struct task_t *dup_task(struct task_t *parent, int share_parent_structs)
     }
     else
     {
+        /* now restore the saved pointers */
+        new_task->ofiles = files;
+        new_task->fs = fs;
+        new_task->sig = sig;
+        new_task->threads = threads;
+        new_task->common = common;
+
         new_task->parent = parent;
 
         A_memcpy(new_task->ofiles, parent->ofiles, 
@@ -160,7 +163,7 @@ static struct task_t *dup_task(struct task_t *parent, int share_parent_structs)
         }
 
         /* increment open file refs */
-        for(i = 0; i < NR_OPEN; i++)
+        for(i = 0; i < NR_TASK_OPEN_FILES; i++)
         {
             /* TODO: this call should take care of releasing file locks */
             if(new_task->ofiles->ofile[i])
@@ -217,8 +220,13 @@ static struct task_t *dup_task(struct task_t *parent, int share_parent_structs)
     new_task->prev_cpuid = -1;
     ptrace_clear_state(new_task);
 
+    for(i = 0; i < TASK_MAX_HELD_LOCKS; i++)
+    {
+        __atomic_store_n(&new_task->lock_held[i], NULL, __ATOMIC_RELEASE);
+    }
+
     /* get rid of uninheritable properties */
-    __sync_and_and_fetch(&new_task->properties, ~(PROPERTY_VFORK|PROPERTY_IDLE));
+    __sync_and_and_fetch(&new_task->properties, ~(PROPERTY_VFORK|PROPERTY_IDLE|PROPERTY_PIN_TO_CPU));
     task_add_child(new_task->parent, new_task);
 
     pid_hash_insert(new_task);

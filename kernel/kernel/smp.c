@@ -459,13 +459,21 @@ void smp_init(void)
     {
         reserve_irq_range(ioapics[i].irq_base + 32,
                           ioapics[i].irq_base + ioapics[i].max_redirect + 32);
+
+       	if(!(tmp_phys = (physical_addr)pmmngr_alloc_blocks(2)))
+       	{
+            kpanic("smp: could not allocate printk buffer\n");
+        }
+
+        percpu_printk_buf[i][0] = (char *)PHYS_TO_HIMEM(tmp_phys);
+        percpu_printk_buf[i][1] = (char *)PHYS_TO_HIMEM(tmp_phys + PAGE_SIZE);
     }
 
     online_processor_count++;
     online_processor_bitmap |= (1 << 0);
     load_processor_info();
 
-    // don't both if 'nosmp' was passed in the kernel commandline
+    // don't bother if 'nosmp' was passed in the kernel commandline
     if(has_cmdline_param("nosmp"))
     {
         printk("smp: disabled via the kernel commandline..\n");
@@ -521,12 +529,12 @@ void smp_init(void)
 
     for(i = 1; i < processor_count; i++)
     {
-       	if(!(ap_stack_base = (physical_addr)pmmngr_alloc_block()))
+       	if(!(ap_stack_base = (physical_addr)pmmngr_alloc_blocks(4)))
        	{
             kpanic("smp: could not allocate AP stack page\n");
         }
 
-        stack_bases[i] = PHYS_TO_HIMEM(ap_stack_base) + PAGE_SIZE;
+        stack_bases[i] = PHYS_TO_HIMEM(ap_stack_base) + (PAGE_SIZE * 4);
     }
 
     for(i = 1; i < processor_count; i++)
@@ -615,7 +623,12 @@ void smp_init(void)
     pmmngr_free_block((void *)tmp_phys);
 
     printk("smp: enabled %d cores\n", processor_count);
+
+    ioapic_rebalance_irqs();
+    //screen_refresh(NULL);
+    //for(;;);
 }
+
 
 
 /*
@@ -858,5 +871,11 @@ void halt_other_processors(void)
             __asm__ __volatile__("pause" ::: "memory");
         } while(*((volatile uint32_t *)(lapic_virt + LAPIC_REG_ICRL)) & (1 << 12));
     }
+}
+
+
+int32_t get_cpuid(void)
+{
+    return this_core->cpuid;
 }
 

@@ -76,7 +76,7 @@ static inline void emit_codes(struct kqueue_t *q, char *codes, int count)
 }
 
 
-static inline int keystate_to_modifiers(void)
+static inline int keystate_to_modifiers(int _alt, int _ctrl, int _shift)
 {
     int mod;
 
@@ -95,6 +95,13 @@ void process_key(struct tty_t *tty, int c)
 {
     char codes[8];
     int count;
+
+    int mods = (c >> 8) & 0xff;
+    int _alt = (mods & (1 << PS2_KBD_MOD_ALT));
+    int _ctrl = (mods & (1 << PS2_KBD_MOD_CTRL));
+    int _shift = (mods & (1 << PS2_KBD_MOD_SHIFT));
+    int _capslock = (mods & (1 << PS2_KBD_MOD_CAPS));
+    int _numlock = (mods & (1 << PS2_KBD_MOD_NUM));
 
 	// test if this is a break code
     int brk = (c & 0x8000) ? 1 : 0;
@@ -121,42 +128,13 @@ void process_key(struct tty_t *tty, int c)
         {
             case KEYCODE_LCTRL:
             case KEYCODE_RCTRL:
-    			_ctrl = !brk;
-    			return;
-
             case KEYCODE_LSHIFT:
             case KEYCODE_RSHIFT:
-    			_shift = !brk;
-                //printk("process_key: _shift %d\n", _shift);
-    			return;
-
             case KEYCODE_LALT:
             case KEYCODE_RALT:
-    			_alt = !brk;
-    			return;
-
     		case KEYCODE_CAPS:
-    		    if(!brk)
-    		    {
-    				_capslock = !_capslock;
-    				//kbd_set_leds(_numlock, _capslock, _scrolllock);
-    			}
-    			return;
-
     		case KEYCODE_NUM:
-    		    if(!brk)
-    		    {
-    				_numlock = !_numlock;
-    				//kbd_set_leds(_numlock, _capslock, _scrolllock);
-    			}
-    			return;
-
     		case KEYCODE_SCROLL:
-    		    if(!brk)
-    		    {
-    				_scrolllock = !_scrolllock;
-    				//kbd_set_leds(_numlock, _capslock, _scrolllock);
-    			}
     			return;
         }
     }
@@ -212,7 +190,7 @@ void process_key(struct tty_t *tty, int c)
             }
         }
 
-        int mod = keystate_to_modifiers();
+        int mod = keystate_to_modifiers(_alt, _ctrl, _shift);
 
         if(ttybuf_has_space_for(&tty->read_q, mod ? 6 : 3))
         {
@@ -249,7 +227,7 @@ void process_key(struct tty_t *tty, int c)
             }
         }
 
-        int mod = keystate_to_modifiers();
+        int mod = keystate_to_modifiers(_alt, _ctrl, _shift);
 
         if(ttybuf_has_space_for(&tty->read_q, mod ? 7 : 5))
         {

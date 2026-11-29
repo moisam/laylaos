@@ -144,6 +144,8 @@ void boot_module_init(void)
         }
         else
         {
+            printk("  Found module: '%s'..\n", boot_module[i].cmdline);
+
             if(init_module_internal((void *)boot_module[i].vstart, sz,
                                     boot_module[i].cmdline, 1) != 0)
             {
@@ -164,8 +166,18 @@ void boot_module_init(void)
     {
         kpanic("Kernel was loaded without a symbol table\n");
     }
-    
+
     printk("Finished loading modules\n");
+    //screen_refresh(NULL);
+
+    /*
+    struct kmodule_t *mod;
+    for(mod = modules_head.next; mod != NULL; mod = mod->next)
+    {
+        printk("module: %s\n", mod->modinfo.name);
+    }
+    for(;;);
+    */
 
     boot_module_count = 0;
 }

@@ -63,7 +63,7 @@
 #include "task_funcs.c"
 #include "tty_inlines.h"
 
-static struct task_t *task_alloc_internal(int alloc_vm_struct);
+static struct task_t *task_alloc_internal(int flags);
 STATIC_INLINE volatile struct task_t *get_next_runnable(void);
 STATIC_INLINE void cleanup_blocked_queue(void);
 //STATIC_INLINE void cleanup_sleeping_queue(void);
@@ -128,7 +128,8 @@ struct task_t *get_cpu_idle_task(int cpuid)
 
 void create_idle_task(int taskid)
 {
-    struct task_t *cur_task = task_alloc_internal(1);
+    struct task_t *cur_task = task_alloc_internal(TASK_ALLOC_VM_STRUCT | 
+                                                  TASK_ALLOC_COMMON_STRUCTS);
     int i;
 
     // we don't need to lock the task table here as we now we are the only
@@ -269,13 +270,10 @@ static inline void __lock_scheduler(void)
     {
         if(scheduler_holding_cpu == this_core->cpuid)
         {
-            __asm__ __volatile__("xchg %%bx, %%bx":::);
-            /*
+            system_state = SYSTEM_STATE_SHUTDOWN;
             switch_tty(1);
             printk("cpu[%d]: scheduler already locked by me\n", this_core->cpuid);
-            screen_refresh(NULL);
-            */
-            kpanic("------------***********\n");
+            kpanic("scheduler self locked\n");
             break;
         }
     }
@@ -393,6 +391,18 @@ void scheduler(void)
     volatile struct task_t *next = get_next_runnable();
 
     set_task_state(next, TASK_RUNNING);
+
+    if(next->properties & PROPERTY_PIN_TO_CPU)
+    {
+        if(next->pinned_cpuid != this_core->cpuid)
+        {
+            system_state = SYSTEM_STATE_SHUTDOWN;
+            switch_tty(1);
+            printk("task %d (%s) pinned to cpu %d but scheduled now on cpu %d\n",
+                    next->pid, next->command, next->pinned_cpuid, this_core->cpuid);
+        	kpanic("scheduler: task scheduled on wrong cpu!\n");
+        }
+    }
 
     __atomic_store_n(&(next->cpuid), this_core->cpuid, __ATOMIC_SEQ_CST);
 
@@ -573,9 +583,11 @@ virtual_addr task_get_data_start(volatile struct task_t *task)
 }
 
 
-static struct task_t *task_alloc_internal(int alloc_vm_struct)
+static struct task_t *task_alloc_internal(int flags)
 {
     struct task_t *new_task = kmalloc(sizeof(struct task_t));
+    int alloc_vm_struct = (flags & TASK_ALLOC_VM_STRUCT);
+    int alloc_common_structs = (flags & TASK_ALLOC_COMMON_STRUCTS);
 
     if(!new_task)
     {
@@ -586,40 +598,49 @@ static struct task_t *task_alloc_internal(int alloc_vm_struct)
     
 #define kmalloc_struct(st)      (struct st *)kmalloc(sizeof(struct st))
 
-    if(alloc_vm_struct && !(new_task->mem = kmalloc_struct(task_vm_t)))
-    {
-        kfree(new_task);
-        return NULL;
-    }
-    
-    if(!(new_task->ofiles = kmalloc_struct(task_files_t)) ||
-       !(new_task->fs = kmalloc_struct(task_fs_t)) ||
-       !(new_task->sig = kmalloc_struct(task_sig_t)) ||
-       !(new_task->threads = kmalloc_struct(task_threads_t)) ||
-       !(new_task->common = kmalloc_struct(task_common_t)))
-    {
-        kfree(new_task->ofiles);
-        kfree(new_task->fs);
-        kfree(new_task->sig);
-        kfree(new_task->threads);
-        kfree(new_task->mem);
-        kfree(new_task->common);
-        kfree(new_task);
-        return NULL;
-    }
-
-    A_memset(new_task->ofiles, 0, sizeof(struct task_files_t));
-    A_memset(new_task->fs, 0, sizeof(struct task_fs_t));
-    A_memset(new_task->sig, 0, sizeof(struct task_sig_t));
-    A_memset(new_task->threads, 0, sizeof(struct task_threads_t));
-    A_memset(new_task->common, 0, sizeof(struct task_common_t));
-    
     if(alloc_vm_struct)
     {
+        if(!(new_task->mem = kmalloc_struct(task_vm_t)))
+        {
+            kfree(new_task);
+            return NULL;
+        }
+
         A_memset(new_task->mem, 0, sizeof(struct task_vm_t));
     }
 
-    new_task->last_timerid = 3;
+    if(alloc_common_structs)
+    {
+        if(!(new_task->ofiles = kmalloc_struct(task_files_t)) ||
+           !(new_task->fs = kmalloc_struct(task_fs_t)) ||
+           !(new_task->sig = kmalloc_struct(task_sig_t)) ||
+           !(new_task->threads = kmalloc_struct(task_threads_t)) ||
+           !(new_task->common = kmalloc_struct(task_common_t)))
+        {
+            kfree(new_task->ofiles);
+            kfree(new_task->fs);
+            kfree(new_task->sig);
+            kfree(new_task->threads);
+
+            if(alloc_vm_struct)
+            {
+                kfree(new_task->mem);
+            }
+
+            kfree(new_task->common);
+            kfree(new_task);
+            return NULL;
+        }
+
+        A_memset(new_task->ofiles, 0, sizeof(struct task_files_t));
+        A_memset(new_task->fs, 0, sizeof(struct task_fs_t));
+        A_memset(new_task->sig, 0, sizeof(struct task_sig_t));
+        A_memset(new_task->threads, 0, sizeof(struct task_threads_t));
+        A_memset(new_task->common, 0, sizeof(struct task_common_t));
+
+        new_task->last_timerid = 3;
+    }
+
     new_task->cpuid = -1;
     new_task->prev_cpuid = -1;
     new_task->cpu_affinity = (uint64_t)-1;
@@ -649,7 +670,7 @@ static struct task_t *task_alloc_internal(int alloc_vm_struct)
  * free the vm struct and make a copy (fork) or use the parent's vm
  * struct (clone).
  */
-struct task_t *task_alloc(void)
+struct task_t *task_alloc(int flags)
 {
     if(total_tasks >= NR_TASKS)
     {
@@ -702,7 +723,7 @@ retry:
     /* try to find a previously allocated task struct in the cache */
     struct task_t *new_task;
 
-    if(!(new_task = task_alloc_internal(0)))
+    if(!(new_task = task_alloc_internal(flags)))
     {
         task_table[i] = NULL;
         return NULL;
@@ -1021,8 +1042,24 @@ STATIC_INLINE int used_by_any(volatile struct task_t *task)
 STATIC_INLINE volatile struct task_t *next_queue_runnable(struct task_queue_t *queue)
 {
     volatile struct task_t *task, *cur = this_core->cur_task;
+    int32_t this_cpuid = this_core->cpuid;
     uint64_t cpu_mask = (1 << this_core->cpuid);
 
+    // first look for a task that is pinned to this cpu
+    for(task = queue->head.next; task != &queue->head; task = task->next)
+    {
+        if(task->properties & PROPERTY_PIN_TO_CPU)
+        {
+            if(task != cur && task->state == TASK_READY &&
+               __atomic_load_n(&(task->pinned_cpuid), __ATOMIC_SEQ_CST) == this_cpuid)
+            {
+                return task;
+            }
+        }
+    }
+
+    // next look for a task that is not pinned to any cpu
+    // pinned tasks are filtered in the loop above
     for(task = queue->head.next; task != &queue->head; task = task->next)
     {
         int32_t cpuid = __atomic_load_n(&(task->cpuid), __ATOMIC_SEQ_CST);
@@ -1037,7 +1074,10 @@ STATIC_INLINE volatile struct task_t *next_queue_runnable(struct task_queue_t *q
             }
             */
 
-            return task;
+            if(!(task->properties & PROPERTY_PIN_TO_CPU))
+            {
+                return task;
+            }
         }
     }
 
@@ -1313,15 +1353,8 @@ void terminate_task(int code)
         system_state = SYSTEM_STATE_SHUTDOWN;
         handle_init_exit(code);
     }
-    
-    if(t->lock_held)
-    {
-        __asm__ __volatile__("xchg %%bx, %%bx"::);
-        switch_tty(1);
-        printk("kernel: task %d (%s) terminated with a held lock (" _XPTR_ ")!\n", 
-                t->pid, t->command, t->lock_held);
-        kpanic("kernel: task dying with a held lock\n\n");
-    }
+
+    kernel_mutex_release_task_locks(t);
 
     /*
      * If exiting and PTRACE_O_TRACEEXIT is set, the ptrace manpage says:
@@ -1526,7 +1559,7 @@ void terminate_task(int code)
     
     /* close open files */
     int i;
-    for(i = 0; i < NR_OPEN; i++)
+    for(i = 0; i < NR_TASK_OPEN_FILES; i++)
     {
         /* NOTE: this call takes care of releasing file locks */
         if(t->ofiles->ofile[i])
