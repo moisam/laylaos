@@ -392,7 +392,7 @@ unresolved:
 
         print_err(r, ct, faulting_address);
 
-        if(ct->user && r->rip)
+        if(/* ct->user && */ r->rip)
         {
             printk("bytes: ");
             for(int z = 0; z < 8; z++) printk("%02x ", ((char *)r->rip)[z]);

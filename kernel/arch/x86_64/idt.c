@@ -113,6 +113,8 @@ void isr_handler(struct regs *r)
     volatile int handled = 0;
     volatile struct handler_t *h;
 
+    __set_cpu_flag(SMP_FLAG_SERVICING_IRQ);
+
     for(h = interrupt_handlers[int_no]; h; h = h->next)
     {
         handled |= h->handler(r, h->handler_arg);
@@ -125,6 +127,8 @@ void isr_handler(struct regs *r)
     {
         pic_send_eoi(int_no - 32);
     }
+
+    __clear_cpu_flag(SMP_FLAG_SERVICING_IRQ);
 
     if(handled)
     {
@@ -142,6 +146,7 @@ void isr_handler(struct regs *r)
         {
             this_core->irq_ticks[int_no] += (ticks - oticks);
         }
+
         return;
     }
 
@@ -150,6 +155,23 @@ void isr_handler(struct regs *r)
         printk("Unhandled IRQ %d\n", int_no - 32);
         return;
     }
+
+    /*
+    if(int_no >= 32)
+    {
+        switch_tty(1);
+        printk("Unhandled IRQ %d\n", int_no - 32);
+
+        for(h = interrupt_handlers[int_no]; h; h = h->next)
+        {
+            printk("handler: %s\n", h->short_name);
+        }
+
+        screen_refresh(NULL);
+        for(;;);
+        return;
+    }
+    */
 
     if(int_no <= 18)
     {
@@ -241,7 +263,7 @@ static void print_more_details(struct regs *r)
 
 static void die_if_kernel_err(struct regs *r, char *msg)
 {
-    if(!this_core->cur_task || !this_core->cur_task->user)
+    //if(!this_core->cur_task || !this_core->cur_task->user)
     {
         switch_tty(1);
 
@@ -251,6 +273,19 @@ static void die_if_kernel_err(struct regs *r, char *msg)
         }
 
         dump_regs(r);
+        char *p = (char *)r->rip;
+        int i;
+
+        printk("\nbytes before: ");
+        for(i = 8; i > 0; i--) printk("0x%02x ", p[-i]);
+        printk("\nbytes after : ");
+        for(i = 0; i < 8; i++) printk("0x%02x ", p[i]);
+        printk("\n\n");
+        screen_refresh(NULL);
+        kpanic("_______-----------\n");
+
+        for(;;);
+
         print_more_details(r);
         screen_refresh(NULL);
         kpanic(msg);
@@ -365,6 +400,25 @@ int ill_opcode(struct regs *r, void *arg)
 int gpf(struct regs *r, void *arg)
 {
     UNUSED(arg);
+
+    switch_tty(1);
+    printk("\n\n----- gpf\n");
+    dump_regs(r);
+
+   	if(r->rip > KERNEL_MEM_START)
+   	{
+        char *p = (char *)r->rip;
+        int i;
+
+        printk("\nRIP %lx\nbytes before: ", r->rip);
+        for(i = 8; i > 0; i--) printk("0x%02x ", p[-i]);
+        printk("\nbytes after : ");
+        for(i = 0; i < 8; i++) printk("0x%02x ", p[i]);
+        printk("\n\n");
+    }
+
+    screen_refresh(NULL);
+    for(;;);
 
     volatile struct task_t *ct = this_core->cur_task;
 

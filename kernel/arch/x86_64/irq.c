@@ -168,6 +168,65 @@ void reserve_irq_range(unsigned int start, unsigned int end)
 }
 
 
+/*
+ * Allocate an IRQ vector range, aligned to the given alignment mask.
+ */
+unsigned int alloc_aligned_irq_block(unsigned int count, unsigned int alignment_mask)
+{
+    uintptr_t s = int_off();
+    volatile uint32_t *irqs = processor_local_data[0].irq_map;
+    volatile unsigned int i, vector;
+
+    for(vector = 32; vector < 256; vector++)
+    {
+        if((vector & alignment_mask) != 0)
+        {
+            continue;
+        }
+
+        if((vector + count) > 256)
+        {
+            break;
+        }
+
+        // Check if the required contiguous run of bits is fully free
+        int block_free = 1;
+
+        for(i = 0; i < count; i++)
+        {
+            unsigned int current_vec = vector + i;
+
+            if((irqs[current_vec / 32] & (1 << (current_vec % 32))) != 0)
+            {
+                block_free = 0;
+                break;
+            }
+        }
+
+        // If the entire block is unallocated, reserve and return
+        if(block_free)
+        {
+            for(i = 0; i < count; i++)
+            {
+                unsigned int current_vec = vector + i;
+                irqs[current_vec / 32] |= (1 << (current_vec % 32));
+            }
+
+            int_on(s);
+
+            return vector;
+        }
+    }
+
+    int_on(s);
+
+    return -1;
+}
+
+
+/*
+ * Allocate an IRQ vector.
+ */
 unsigned int alloc_irq_vector(void)
 {
     uintptr_t s = int_off();
