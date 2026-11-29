@@ -42,6 +42,7 @@
 #include <kernel/cdrom.h>
 #include <kernel/usb.h>
 //#include <kernel/mouse.h>
+#include <kernel/net/wlan/wlan.h>
 #include <fs/sockfs.h>
 #include <fs/devpts.h>
 #include <gui/fb.h>
@@ -58,32 +59,32 @@
 
 #define ZDIRENT     NULL
 #define ZCACHE      
-#define ZDEV_ENTRY  { NULL, NULL, NULL, NULL, NULL, NULL, ZDIRENT, ZCACHE }
+#define ZDEV_ENTRY  { NULL, /* NULL, NULL, */ NULL, NULL, NULL, ZDIRENT, ZCACHE }
 
 struct bdev_ops_t bdev_tab[NR_DEV] =
 {
     ZDEV_ENTRY,
 
     /* 1 = RAM disk */
-    { ramdev_strategy, NULL, NULL, ramdev_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { ramdev_strategy, /* NULL, NULL, */ ramdev_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
     { NULL, },
 
     /* 3 = hda, hdb */
-    { ata_strategy, NULL, NULL, ata_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { ata_strategy, /* NULL, NULL, */ ata_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
     ZDEV_ENTRY,
     ZDEV_ENTRY,
     ZDEV_ENTRY,
 
     /* 7 = loopback devices */
-    { lodev_strategy, NULL, NULL, lodev_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { lodev_strategy, /* NULL, NULL, */ lodev_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
 
     /* 8 = sda, ... sdp */
-    { ahci_strategy, NULL, NULL, ahci_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { ahci_strategy, /* NULL, NULL, */ ahci_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
     ZDEV_ENTRY,
     ZDEV_ENTRY,
 
     /* 11 = scd0, ... */
-    { ahci_strategy, NULL, NULL, ahci_cdrom_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { ahci_strategy, /* NULL, NULL, */ ahci_cdrom_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
     ZDEV_ENTRY,
     ZDEV_ENTRY,
     ZDEV_ENTRY,
@@ -96,10 +97,7 @@ struct bdev_ops_t bdev_tab[NR_DEV] =
     ZDEV_ENTRY,
 
     /* 22 = hdc, hdd */
-    { ata_strategy, NULL, NULL, ata_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
-
-    /* 180 = USB mass storage devices */
-    //[USB_MSD_DEV_MAJ] = { usb_msd_strategy, NULL, NULL, usb_msd_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
+    { ata_strategy, /* NULL, NULL, */ ata_ioctl, NULL, NULL, ZDIRENT, ZCACHE },
 };
 
 
@@ -165,6 +163,9 @@ struct cdev_ops_t cdev_tab[NR_DEV] =
 
     /* 189 = USB controller devices /dev/usbN */
     [USB_CTRL_DEV_MAJ] = { usb_ctrl_read, usb_ctrl_write, usb_ctrl_ioctl, NULL, NULL },
+
+    /* 240 = wifi network interfaces */
+    //[WLAN_DEV_MAJ] = { NULL, NULL, wlan_ioctl, NULL, NULL },
 };
 
 
