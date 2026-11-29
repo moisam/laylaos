@@ -29,6 +29,10 @@ CFLAGS:=$(CFLAGS) -Wall -Wextra -Wbad-function-cast \
 
 CFLAGS:=$(CFLAGS) $(if $(HOST) == "x86_64",-z max-page-size=0x1000 -mcmodel=large -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -D__x86_64__,)
 
+# cflags specifically to allow building ACPICA without debugging symbols, otherwise
+# this will fail with a zillion errors
+CFLAGS:=$(CFLAGS) -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-unused-function
+
 BUILDDIR?=build
 
 SRCS:=\
