@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: netif.h
  *    This file is part of LaylaOS.
@@ -87,25 +87,6 @@ struct netif_queue_t
 };
 
 /**
- * @struct netifaddr_t
- * @brief The netifaddr_t structure.
- *
- * A structure to represent network interface addresses.
- */
-struct netifaddr_t
-{
-    sa_family_t family;
-
-    union
-    {
-        uint32_t ipv4;
-        uint8_t ipv6[16];
-    } addr;
-
-    struct netifaddr_t *next;
-};
-
-/**
  * @struct netif_t
  * @brief The netif_t structure.
  *
@@ -127,6 +108,7 @@ struct netif_t
     struct stats_nic stats;             /**< interface stats */
 
     unsigned long long last_arp_request_time;   /**< last ARP request time */
+    void *priv;                         /**< driver private data */
 
     struct netif_t *next;               /**< next interface in list */
 
