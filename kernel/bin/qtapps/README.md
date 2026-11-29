@@ -17,7 +17,7 @@ sources, all of which are released under a public license:
 
 - https://icon-icons.com/authors/550-papirus-development-team
 
-  files, video player, pdf viewer, process monitor, archiver, terminal, keyboard
+  files, video player, pdf viewer, process monitor, archiver, terminal, keyboard, recorder, wifi widget
 
 - https://icon-icons.com/pack/colocons-free/1808
 
