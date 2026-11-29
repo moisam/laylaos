@@ -82,7 +82,6 @@ CPPFLAGS="" CFLAGS="" ../qt6/configure \
  -no-dbus \
  -no-vulkan \
  -no-xcb \
- -no-accessibility \
  -system-zlib \
  -system-freetype \
  -qt-harfbuzz \
@@ -91,7 +90,8 @@ CPPFLAGS="" CFLAGS="" ../qt6/configure \
  -sql-sqlite -qt-sqlite \
  -ssl -openssl-runtime \
  -opengl -egl \
- -cups \
+ -cups -zstd \
+ -accessibility \
  -no-feature-xkbcommon \
  -no-feature-alsa \
  -no-feature-pulseaudio \
@@ -100,6 +100,7 @@ CPPFLAGS="" CFLAGS="" ../qt6/configure \
  -no-feature-nfc \
  -no-feature-emojisegmenter \
  -feature-fontconfig \
+ -feature-accessibility \
  -qt-pcre \
  -qt-sqlite \
  -strip \
