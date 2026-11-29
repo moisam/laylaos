@@ -24,8 +24,9 @@ The project's features include:
 * 64 bit monolithic multitasking pre-emptive kernel written in C (the 32 bit code is included here but is not fully functional)
 * Symmetric Multiprocessing (SMP), supports up to 32 cores
 * Multiuser support
-* USB support (UHCI/OHCI/EHCI)
+* USB support (UHCI/OHCI/EHCI/xHCI)
 * Network stack (TCP, UDP, raw and Unix sockets, IPv4)
+* Qualcomm Atheros WiFi support (using ported Linux driver, see the `linux-wifi/` folder)
 * PCI and PCIe support
 * ATA/ATAPI and AHCI support
 * Basic Intel HDA sound support
@@ -41,6 +42,7 @@ The project's features include:
 * Ports of 3rd party software (GNU coreutiles, inetutils, bash, several image and audio/video decoding libraries, etc.)
 * Graphical desktop with many (mostly demonstrative) applications
 * [SDL2](https://www.libsdl.org/)
+* [QT6.11](https://www.qt.io/development/qt-framework/qt6)
 * [Qt5.12](https://www.qt.io/qt-5-12)
 * [OpenTTD](https://www.openttd.org/)
 * A fork of [SDL2 DOOM](https://github.com/moisam/laylaos-sdl2-doom/tree/master)
@@ -55,7 +57,6 @@ This is mostly to keep track of where we are at and what needs to be done next:
 * Ext3, Ext4, NFS filesystem support (maybe NTFS at some point)
 * Kernel logging and perhaps a syslogd server
 * Swap support
-* USB xHCI support
 
 # Running LaylaOS
 
