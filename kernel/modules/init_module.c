@@ -706,7 +706,7 @@ static long read_module_symbols(struct kmodule_t *mod)
     {
         sym = &mod->symtab[i];
         name = mod->strtab + sym->st_name;
-        
+
         if(sym->st_shndx)
         {
             if(hashtab_lookup(mod->symbols, name) == NULL)
