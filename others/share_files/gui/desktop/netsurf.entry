@@ -1,0 +1,12 @@
+#
+# Desktop entry file
+#
+
+[Desktop Entry]
+Name=NetSurf
+Command=/usr/bin/nsqt
+IconPath=Default
+Icon=netsurf
+ShowOnDesktop=yes
+Category=Internet
+

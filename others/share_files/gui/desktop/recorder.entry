@@ -1,0 +1,13 @@
+#
+# Desktop entry file
+#
+
+[Desktop Entry]
+Name=Voice Recorder
+Command=/bin/desktop/apprecorder
+IconPath=Default
+Icon=recorder
+ShowOnDesktop=no
+Category=Sound & Video
+MimeType=audio/x-wav;
+
