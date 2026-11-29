@@ -5,7 +5,11 @@
 #
 
 DOWNLOAD_NAME="freegemas"
-DOWNLOAD_URL="https://github.com/JoseTomasTocino/freegemas.git"
+DOWNLOAD_VERSION="22.02"
+DOWNLOAD_URL="https://github.com/JoseTomasTocino/freegemas/archive/refs/tags/"
+DOWNLOAD_PREFIX=""
+DOWNLOAD_SUFFIX=".tar.gz"
+DOWNLOAD_FILE="${DOWNLOAD_PREFIX}${DOWNLOAD_VERSION}${DOWNLOAD_SUFFIX}"
 PATCH_FILE=${DOWNLOAD_NAME}.diff
 CWD=`pwd`
 
@@ -23,12 +27,9 @@ echo " ==> Downloading ${DOWNLOAD_NAME}"
 echo " ==> Download will be saved in ${DOWNLOAD_PORTS_PATH}"
 check_target
 check_paths
+download_and_extract
 
-cd ${DOWNLOAD_PORTS_PATH}
-
-git clone ${DOWNLOAD_URL}
-
-[ $? -ne 0 ] && exit_failure "$0: failed to clone ${DOWNLOAD_URL}"
+mv "${DOWNLOAD_SRCDIR}-${DOWNLOAD_VERSION}" "${DOWNLOAD_SRCDIR}"
 
 # patch and copy our extra files
 echo " ==> Patching ${DOWNLOAD_NAME}"
