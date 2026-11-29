@@ -40,16 +40,18 @@ cd ${DOWNLOAD_SRCDIR}
 
 ./configure  \
     --host=${BUILD_TARGET} --prefix=/usr --with-editor=nano \
-    NO_PYTHON='YesPlease' NO_TCLTK='YesPlease' \
+    NO_PYTHON='YesPlease' NO_TCLTK='YesPlease' INSTALL_SYMLINKS=1 \
     ac_cv_iconv_omits_bom='no' ac_cv_fread_reads_directories='no' \
     ac_cv_snprintf_returns_bogus='no' \
     CURL_CONFIG=${CROSSCOMPILE_SYSROOT_PATH}/usr/bin/curl-config \
     CPPFLAGS="${CPPFLAGS} --sysroot=${CROSSCOMPILE_SYSROOT_PATH} -isystem=/usr/include -D_GNU_SOURCE -DNO_IPV6" \
     || exit_failure "$0: failed to configure ${DOWNLOAD_NAME}"
 
-make CURL_LDFLAGS='-lcurl -lssl -lcrypto -lz' || exit_failure "$0: failed to build ${DOWNLOAD_NAME}"
+make CURL_LDFLAGS='-lcurl -lssl -lcrypto -lz' INSTALL_SYMLINKS=1 \
+    || exit_failure "$0: failed to build ${DOWNLOAD_NAME}"
 
-make DESTDIR=${CROSSCOMPILE_SYSROOT_PATH} install || exit_failure "$0: failed to install ${DOWNLOAD_NAME}"
+make DESTDIR=${CROSSCOMPILE_SYSROOT_PATH} INSTALL_SYMLINKS=1 install \
+    || exit_failure "$0: failed to install ${DOWNLOAD_NAME}"
 
 # Clean up
 cd ${CWD}
