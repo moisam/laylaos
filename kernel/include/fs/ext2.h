@@ -203,7 +203,7 @@ struct ext2_dirent_t
 } __attribute__((packed));
 
 
-#define MAX_HARD_LINKS          256 /**<  max number of hard links */
+#define EXT2_MAX_HARD_LINKS     65000   /**<  max number of hard links */
 
 
 /* magic superblock field value(s) */
@@ -253,12 +253,12 @@ struct ext2_dirent_t
 
 /* s_feature_ro_compat superblock field value(s) */
 #define EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER 0x0001  //Sparse Superblock
-#define EXT2_FEATURE_RO_COMPAT_LARGE_FILE   0x0002  //Large file support, 64-bit file size
+#define EXT2_FEATURE_RO_COMPAT_LARGE_FILE   0x0002  //Allow files >GiB in size, 64-bit file size
 #define EXT2_FEATURE_RO_COMPAT_BTREE_DIR    0x0004  //Binary tree sorted directory files
-#define EXT2_FEATURE_RO_COMPAT_HUGE_FILE    0x0008
+#define EXT2_FEATURE_RO_COMPAT_HUGE_FILE    0x0008  //Allow files >2TiB in size
 #define EXT2_FEATURE_RO_COMPAT_GDT_CHKSUM   0x0010
-#define EXT2_FEATURE_RO_COMPAT_DIR_NLINK    0x0020
-#define EXT2_FEATURE_RO_COMPAT_EXTRA_ISIZE  0x0040
+#define EXT2_FEATURE_RO_COMPAT_DIR_NLINK    0x0020  //Dirs with links >65000 get link == 1
+#define EXT2_FEATURE_RO_COMPAT_EXTRA_ISIZE  0x0040  //Inodes are at least 256 bytes
 #define EXT2_FEATURE_RO_COMPAT_QUOTA        0x0100
 #define EXT2_FEATURE_RO_COMPAT_BIGALLOC     0x0200
 #define EXT2_FEATURE_RO_COMPAT_METADATA_CHKSUM 0x0400

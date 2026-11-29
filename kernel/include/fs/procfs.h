@@ -471,6 +471,7 @@ size_t get_pci_device_list(char **_buf, void *arg);
 size_t get_pci_device_config_space(struct pci_dev_t *pci, char **_buf);
 size_t get_interrupt_info(char **_buf, void *arg);
 size_t get_ksyms(char **buf, void *arg);
+size_t get_locks(char **buf, void *arg);
 
 size_t get_partitions(char **buf, void *arg);      // drivers/ata2.c
 
