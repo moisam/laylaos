@@ -40,6 +40,7 @@ cd ${DOWNLOAD_SRCDIR}/build2
 
 CC= CXX= AR= AS= RANLIB= \
     ../Configure \
+    no-threads \
     --prefix=/usr \
     --openssldir=/usr/ssl \
     --cross-compile-prefix=${CROSSCOMPILE_TOOLS_PATH}/bin/${BUILD_ARCH}-laylaos- \
