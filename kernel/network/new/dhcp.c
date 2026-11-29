@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: dhcp.c
  *    This file is part of LaylaOS.
@@ -75,6 +75,7 @@ static void dhcp_t2_timeout(void *arg);
 static void dhcp_lease_timeout(void *arg);
 static void dhcp_task_func(void *unused);
 static void dhcp_sock_func(void *unused);
+static void dhcp_thread_func(void *unused);
 
 /*
  * Client-server interaction to alloate an IP address:
@@ -98,6 +99,7 @@ int dhcp_tasks = 0;
 struct dhcp_binding_t *dhcp_bindings = NULL;
 volatile struct kernel_mutex_t dhcp_lock;
 volatile struct task_t *dhcp_sock_task = NULL;
+volatile struct task_t *dhcp_thread_task = NULL;
 struct socket_t *dhcp_sock = NULL;
 
 #define FIX_PACKET_LEN(p, l)                        \
@@ -141,7 +143,8 @@ void dhcp_init(void)
         dhcp_sock->local_port = DHCP_CLIENT_PORT;
         dhcp_sock->remote_port = DHCP_SERVER_PORT;
 
-        (void)start_kernel_task("dhcp", dhcp_sock_func, NULL, &dhcp_sock_task, 0);
+        (void)start_kernel_task("dhcp-sock", dhcp_sock_func, NULL, &dhcp_sock_task, 0);
+        (void)start_kernel_task("dhcp-thr", dhcp_thread_func, NULL, &dhcp_thread_task, 0);
     }
 }
 
@@ -329,8 +332,10 @@ struct dhcp_binding_t *dhcp_start(struct netif_t *ifp)
 {
     struct dhcp_binding_t *binding, *tmp;
     int res;
+#if 0
     pid_t pid;
     char buf[8];
+#endif
     
     if((binding = dhcp_binding_by_netif(ifp)) != NULL)
     {
@@ -355,10 +360,12 @@ struct dhcp_binding_t *dhcp_start(struct netif_t *ifp)
     binding->ifp = ifp;
     binding->xid = now();
 
+#if 0
     ksprintf(buf, sizeof(buf), "dhcp%d", dhcp_tasks++);
     pid = start_kernel_task(buf, dhcp_task_func, NULL, &binding->task,
                             0 /* KERNEL_TASK_ELEVATED_PRIORITY */);
     binding->task = get_task_by_id(pid);
+#endif
     
     kernel_mutex_lock(&dhcp_lock);
     
@@ -378,7 +385,14 @@ struct dhcp_binding_t *dhcp_start(struct netif_t *ifp)
     
     kernel_mutex_unlock(&dhcp_lock);
     
+#if 0
     dhcp_discover(binding);
+#endif
+
+    // We may be called from userland, in which case we cannot create a kernel
+    // thread. Therefore, defer creating the new dhcp task to the dedicated
+    // kernel thread, which will then call dhcp_discover().
+    unblock_kernel_task(dhcp_thread_task);
 
     return binding;
 }
@@ -844,13 +858,51 @@ static uint8_t *dhcp_option_ptr(struct dhcp_msg_t *msg,
 }
 
 
+static void dhcp_thread_func(void *unused)
+{
+    UNUSED(unused);
+
+    while(1)
+    {
+        struct dhcp_binding_t *binding;
+
+        kernel_mutex_lock(&dhcp_lock);
+
+        binding = dhcp_bindings;
+
+        while(binding)
+        {
+            if(binding->task == NULL)
+            {
+                pid_t pid;
+                char buf[8];
+
+                ksprintf(buf, sizeof(buf), "dhcp%d", dhcp_tasks++);
+                pid = start_kernel_task(buf, dhcp_task_func, NULL, &binding->task,
+                                        0 /* KERNEL_TASK_ELEVATED_PRIORITY */);
+                binding->task = get_task_by_id(pid);
+                dhcp_discover(binding);
+            }
+        
+            binding = binding->next;
+        }
+
+        kernel_mutex_unlock(&dhcp_lock);
+
+        set_task_waitchan(this_core->cur_task, &dhcp_thread_task);
+        set_task_state(this_core->cur_task, TASK_SLEEPING);
+        scheduler();
+    }
+}
+
+
 static void dhcp_sock_func(void *unused)
 {
     struct packet_t *p;
     struct dhcp_binding_t *binding;
 
     UNUSED(unused);
-    
+
     while(1)
     {
         selrecord(&(dhcp_sock->selrecv));

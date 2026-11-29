@@ -45,7 +45,7 @@
 
 volatile struct kernel_mutex_t netif_lock;
 struct netif_t *netif_list = NULL;
-static int last_index = 0;
+static volatile int last_index = 0;
 
 
 void netif_init(void)
@@ -65,18 +65,6 @@ int netif_attach(struct netif_t *ifp)
     {
         return -EINVAL;
     }
-
-    /*
-    if(ifp->addr == NULL)
-    {
-        if(!(ifp->addr = kmalloc(sizeof(struct netifaddr_t))))
-        {
-            return -ENOMEM;
-        }
-
-        A_memset(ifp->addr, 0, sizeof(struct netifaddr_t));
-    }
-    */
 
     kernel_mutex_lock(&netif_lock);
 
@@ -148,6 +136,27 @@ struct netif_t *netif_by_name(char *name)
     
     kernel_mutex_unlock(&netif_lock);
     return NULL;
+}
+
+
+/*
+ * Helper functions for the wifi module.
+ */
+int netif_arr_is_locked(void)
+{
+    return netif_lock.lock != 0;
+}
+
+
+void netif_arr_lock(void)
+{
+    kernel_mutex_lock(&netif_lock);
+}
+
+
+void netif_arr_unlock(void)
+{
+    kernel_mutex_unlock(&netif_lock);
 }
 
 

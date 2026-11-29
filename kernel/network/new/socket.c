@@ -287,7 +287,7 @@ STATIC_INLINE long getsock(int fd, struct socket_t **so)
     
     *so = NULL;
     
-    if(fd >= (int)NR_OPEN || !this_core->cur_task->ofiles || 
+    if(fd >= (int)NR_TASK_OPEN_FILES || !this_core->cur_task->ofiles || 
        (fp = this_core->cur_task->ofiles->ofile[fd]) == NULL)
     {
         return -EBADF;
@@ -451,6 +451,7 @@ static long sock_createf(int domain, int type, int protocol,
     {
     	this_core->cur_task->ofiles->ofile[fd] = NULL;
     	f->refs = 0;
+        ftab_mark_free(f);
     	return -ENOSPC;
     }
 
@@ -492,6 +493,7 @@ err:
 
     this_core->cur_task->ofiles->ofile[fd] = NULL;
     f->refs = 0;
+    ftab_mark_free(f);
     release_node(node);
     return res;
 }

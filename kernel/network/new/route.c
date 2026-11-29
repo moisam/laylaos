@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2024, 2025 (c)
+ *    Copyright 2024, 2025, 2026 (c)
  * 
  *    file: route.c
  *    This file is part of LaylaOS.
@@ -41,6 +41,11 @@ void route_add_ipv4(uint32_t dest, uint32_t gateway, uint32_t netmask,
                     uint8_t flags, uint32_t metric, struct netif_t *ifp)
 {
     volatile struct rtentry_t *rt, *newrt;
+
+    if(!ifp)
+    {
+        return;
+    }
 
     if(!(newrt = kmalloc(sizeof(struct rtentry_t))))
     {
@@ -102,6 +107,11 @@ struct rtentry_t *route_for_ifp(struct netif_t *ifp)
 {
     volatile struct rtentry_t *rt;
 
+    if(!ifp)
+    {
+        return NULL;
+    }
+
     kernel_mutex_lock(&route_lock);
 
     for(rt = route_head.next; rt != NULL; rt = rt->next)
@@ -146,6 +156,11 @@ void route_free_ipv4(uint32_t dest, uint32_t gateway, uint32_t netmask)
 void route_free_for_ifp(struct netif_t *ifp)
 {
     volatile struct rtentry_t *rt, *next, *prev = &route_head;
+
+    if(!ifp)
+    {
+        return;
+    }
 
     kernel_mutex_lock(&route_lock);
 

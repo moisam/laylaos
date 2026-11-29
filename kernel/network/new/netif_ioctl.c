@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: netif_ioctl.c
  *    This file is part of LaylaOS.
@@ -41,6 +41,7 @@
 #include <kernel/laylaos.h>
 #include <kernel/task.h>
 #include <kernel/user.h>
+#include <kernel/net/socket.h>
 #include <kernel/net/netif.h>
 #include <kernel/net/ether.h>
 #include <kernel/net/route.h>
@@ -210,6 +211,13 @@ static int netif_getconf(char *data)
     // Get all interface addresses
     for(rt = route_head.next; rt != NULL; rt = rt->next)
     {
+        // only count routes with RT_HOST flag but not those with RT_GATEWAY
+        if(rt->flags & RT_HOST)
+        {
+            continue;
+        }
+
+        // increment out byte count
         bytes += sizeof(struct ifreq);
         
         // don't copy info if the caller requested to know the buffer size
@@ -238,6 +246,7 @@ static int netif_getconf(char *data)
         A_memcpy(ifr->ifr_name, rt->ifp->name, sizeof(rt->ifp->name));
         ifr->ifr_addr.sa_family = AF_INET;
         ((struct sockaddr_in *)&ifr->ifr_addr)->sin_addr.s_addr = rt->dest;
+        ifr++;
     }
 
     kernel_mutex_unlock(&route_lock);
@@ -462,11 +471,11 @@ long netif_ioctl(struct file_t *f, int cmd, char *data)
         // Get transmit queue length
 	    case SIOCGIFTXQLEN:
 	        GET_NETIF(ifp, ifr);
-	        ifr.ifr_qlen = -1;
+	        ifr.ifr_qlen = SOCKET_DEFAULT_QUEUE_SIZE;
 	        copyback = 1;
 	        break;
 
-        // Set transmit queue length
+        // Set transmit queue length -- UNIMPLEMENTED
 	    case SIOCSIFTXQLEN:
 	        GET_NETIF_PRIV(ifp, ifr);
 	        
