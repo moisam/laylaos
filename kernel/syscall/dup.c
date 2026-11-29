@@ -1,6 +1,6 @@
 /* 
  *    Programmed By: Mohammed Isam [mohammed_isam1984@yahoo.com]
- *    Copyright 2022, 2023, 2024, 2025 (c)
+ *    Copyright 2022, 2023, 2024, 2025, 2026 (c)
  * 
  *    file: dup.c
  *    This file is part of LaylaOS.
@@ -40,12 +40,12 @@
  */
 long do_dup(int fd, int arg)
 {
-	if(arg < 0 || arg >= NR_OPEN)
+	if(arg < 0 || arg >= NR_TASK_OPEN_FILES)
 	{
 		return -EINVAL;
 	}
 	
-	while(arg < NR_OPEN)
+	while(arg < NR_TASK_OPEN_FILES)
 	{
 		if(this_core->cur_task->ofiles->ofile[arg])    // fd in use
 		{
@@ -57,7 +57,7 @@ long do_dup(int fd, int arg)
 		}
 	}
 	
-	if(arg >= NR_OPEN)
+	if(arg >= NR_TASK_OPEN_FILES)
 	{
 		return -EMFILE;
 	}

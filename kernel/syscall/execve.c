@@ -1009,7 +1009,7 @@ long syscall_execveat(int dirfd, char *path,
     A_memset((void *)&this_core->cur_task->signal_stack, 0, sizeof(stack_t));
 
     // close open files that are marked close-on-exec
-    for(i = 0; i < NR_OPEN; i++)
+    for(i = 0; i < NR_TASK_OPEN_FILES; i++)
     {
         if(is_cloexec(this_core->cur_task, i))
         {

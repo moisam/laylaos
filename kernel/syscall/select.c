@@ -30,14 +30,10 @@
 //#define __DEBUG
 
 #define __USE_XOPEN_EXTENDED
-//#define CALC_HASH_FUNC          inlined_calc_hash_for_ptr
-//#define KEY_COMPARE_FUNC        inlined_ptr_compare
 #include <errno.h>
 #include <string.h>
 #include <fcntl.h>
 #include <sys/param.h>
-//#include <sys/hash_inline.h>
-//#include <sys/hash_inline_ptr.h>
 #include <kernel/laylaos.h>
 #include <kernel/syscall.h>
 #include <kernel/net.h>
@@ -63,26 +59,6 @@ static volatile int lowest_available_item = 0;
 static volatile int selmap_item_count = SELTAB_ITEMS / 64;
 static volatile struct kernel_mutex_t seltab_map_mutex = { 0, };
 
-/*
-struct seltab_entry_t
-{
-    void *channel;              // the select channel waiters are waiting on
-    int nwaiters;               // # of waiting tasks
-
-#define INIT_WAITERS_SIZE       8
-    int waiters_size;           // # of items alloc'd to the waiters array
-
-    volatile struct kernel_mutex_t lock; // to synchronize access
-    struct seltab_entry_t *next;// link to next struct seltab_entry_t
-    struct task_t **waiters;    // array of waiters on the above channel
-};
-
-
-#define INIT_HASHSZ             512
-struct hashtab_t *seltab = NULL;
-volatile struct kernel_mutex_t seltab_lock = { 0, };
-*/
-
 static long selscan(fd_set *, fd_set *, int, int);
 
 
@@ -91,14 +67,6 @@ static long selscan(fd_set *, fd_set *, int, int);
  */
 void init_seltab(void)
 {
-    /*
-    if(!(seltab = hashtab_create(INIT_HASHSZ, calc_hash_for_ptr, 
-                                 ptr_compare)))
-    {
-        kpanic("Failed to initialise kernel select table\n");
-    }
-    */
-
     void *tmpphys;
 
     if(!(tmpphys = pmmngr_alloc_blocks(SELTAB_SIZE / PAGE_SIZE)))
@@ -161,33 +129,6 @@ static void select_free(struct wait_queue_entry_t *sel)
 
 
 /*
- * Get the select table entry representing the given select channel.
- * If no entry is present, a new entry is created and added to the table.
- * In case of error, NULL is returned.
- */
-/*
-STATIC_INLINE struct seltab_entry_t *get_seltab_entry(void *channel)
-{
-    struct hashtab_item_t *hitem;
-    struct seltab_entry_t *se = NULL;
-    
-    // lock the array so no one adds/removes anything while we search
-    elevated_priority_lock(&seltab_lock);
-
-    if((hitem = hashtab_fast_lookup(seltab, channel)))
-    {
-        se = hitem->val;
-    }
-
-    // allow other tasks to edit the array for now
-    elevated_priority_unlock(&seltab_lock);
-
-    return se;
-}
-*/
-
-
-/*
  * Cancel all select() requests by the given task.
  * Called on task termination.
  */
@@ -211,99 +152,13 @@ void task_cancel_select(struct task_t *task)
     }
 
     kernel_mutex_unlock(&seltab_map_mutex);
-
-    /*
-    struct select_link_t *curr_link = task->select_links;
-    struct select_link_t *next_link = NULL;
-
-    // walk the task's private local list of active registrations
-    while(curr_link != NULL)
-    {
-        next_link = curr_link->next;
-
-        struct wait_queue_head_t *wq = curr_link->queue_head;
-        struct wait_queue_entry_t *entry = curr_link->entry;
-
-        if(wq && entry)
-        {
-            kernel_mutex_lock(&wq->lock);
-
-            // unlink the entry node from the channel's wait-queue
-            if(entry->prev)
-            {
-                entry->prev->next = entry->next;
-            }
-            else
-            {
-                wq->head = entry->next;
-            }
-
-            if(entry->next)
-            {
-                entry->next->prev = entry->prev;
-            }
-
-            kfree(entry);
-
-            kernel_mutex_unlock(&wq->lock);
-        }
-
-        // free the task-local tracking link node
-        kfree(curr_link);
-        curr_link = next_link;
-    }
-
-    // Fully clear out the task's master list head pointer
-    task->select_links = NULL;
-    */
-
-#if 0
-    struct seltab_entry_t *se;
-    struct task_t **w, **lw;
-    struct hashtab_item_t *hitem;
-    int i;
-
-    // lock the array so no one adds/removes anything while we search
-    elevated_priority_lock(&seltab_lock);
-    
-    for(i = 0; i < seltab->count; i++)
-    {
-        if(!(hitem = seltab->items[i]))
-        {
-            continue;
-        }
-        
-        while(hitem)
-        {
-            se = hitem->val;
-
-            if(se->nwaiters)
-            {
-                for(w = se->waiters, lw = &se->waiters[se->waiters_size]; 
-                    w < lw; 
-                    w++)
-                {
-                    if(*w && *w == task)
-                    {
-                        *w = NULL;
-                        se->nwaiters--;
-                    }
-                }
-            }
-
-            hitem = hitem->next;
-        }
-    }
-
-    elevated_priority_unlock(&seltab_lock);
-#endif
 }
 
 
-#if FD_SETSIZE > NR_OPEN
+#if FD_SETSIZE > NR_TASK_OPEN_FILES
 #define FDS_BITS_ELEMENTS       _howmany(FD_SETSIZE, _NFDBITS)
 #else
-#define FDS_BITS_ELEMENTS       _howmany(NR_OPEN, _NFDBITS)
+#define FDS_BITS_ELEMENTS       _howmany(NR_TASK_OPEN_FILES, _NFDBITS)
 #endif
 
 
@@ -327,9 +182,9 @@ static long select_internal(u_int nd, fd_set *in, fd_set *ou, fd_set *ex,
         return -EINVAL;
     }
     
-    if(nd > NR_OPEN)
+    if(nd > NR_TASK_OPEN_FILES)
     {
-        nd = NR_OPEN;
+        nd = NR_TASK_OPEN_FILES;
     }
 
     /*
@@ -591,7 +446,7 @@ static long selscan(fd_set *ibits, fd_set *obits, int nfd, int record)
             {
                 fd = (i * NFDBITS) + j;
 
-                if(fd >= nfd /* || fd >= NR_OPEN */)
+                if(fd >= nfd /* || fd >= NR_TASK_OPEN_FILES */)
                 {
                     stop = 1;
                     break;
@@ -648,7 +503,6 @@ void selrecord(struct selinfo *sip)
 	struct task_t *ct = (struct task_t *)this_core->cur_task;
 	struct wait_queue_head_t *wq;
 	struct wait_queue_entry_t *cur, *entry;
-	//struct select_link_t *link;
 
     if(!sip)
     {
@@ -682,19 +536,6 @@ void selrecord(struct selinfo *sip)
 
     entry->task = ct;
 
-    /*
-    // allocate the task's local back-reference link node
-    if(!(link = kmalloc(sizeof(struct select_link_t))))
-    {
-        kfree(entry);
-        kernel_mutex_unlock(&wq->lock);
-        return;
-    }
-
-    link->queue_head = wq;
-    link->entry = entry;
-    */
-
     // append entry to the channel wait-queue
     entry->next = wq->head;
     entry->prev = NULL;
@@ -707,123 +548,6 @@ void selrecord(struct selinfo *sip)
     wq->head = entry;
 
     kernel_mutex_unlock(&wq->lock);
-
-    /*
-    // append the link node to the task's private list
-    link->next = ct->select_links;
-    link->prev = NULL;
-
-    if(ct->select_links)
-    {
-        ct->select_links->prev = link;
-    }
-
-    ct->select_links = link;
-    */
-
-#if 0
-    struct seltab_entry_t *se;
-    struct task_t **w, **lw, **tmpw;
-    size_t half;
-	struct task_t *ct = (struct task_t *)this_core->cur_task;
-    
-    if(!sip)
-    {
-        return;
-    }
-
-    if(!(se = get_seltab_entry(sip)))
-    {
-        struct hashtab_item_t *hitem;
-        size_t sz;
-
-        if(!(se = kmalloc(sizeof(struct seltab_entry_t))))
-        {
-            return;
-        }
-    
-        //A_memset(se, 0, sizeof(struct seltab_entry_t));
-        se->nwaiters = 0;
-        se->lock.lock = 0;
-        se->lock.recursive_count = 0;
-
-        se->channel = sip;
-        se->waiters_size = INIT_WAITERS_SIZE;
-        sz = INIT_WAITERS_SIZE * sizeof(struct task_t *);
-
-        if(!(se->waiters = kmalloc(sz)))
-        {
-            kfree(se);
-            return;
-        }
-
-        //A_memset(se->waiters, 0, sz);
-        for(int z = 0; z < INIT_WAITERS_SIZE; z++)
-        {
-            se->waiters[z] = 0;
-        }
-
-        if(!(hitem = hashtab_fast_alloc_hitem(sip, se)))
-        {
-            kfree(se);
-            KDEBUG("Failed to alloc hash item: insufficient memory\n");
-            return;
-        }
-
-        elevated_priority_lock(&seltab_lock);
-        hashtab_fast_add_hitem(seltab, sip, hitem);
-        elevated_priority_unlock(&seltab_lock);
-    }
-
-    elevated_priority_lock(&se->lock);
-    
-    // Search the seltab entry's waiters list, looking for the current task.
-    // If found, nothing else needs to be done. If not found, and if there is
-    // room, we add ourselves to the list and return, otherwise we realloc
-    // the list and add ourselves.
-    for(w = se->waiters, lw = &se->waiters[se->waiters_size]; w < lw; w++)
-    {
-        if(*w == ct)
-        {
-            elevated_priority_unlock(&se->lock);
-            return;
-        }
-    }
-
-    for(w = se->waiters, lw = &se->waiters[se->waiters_size]; w < lw; w++)
-    {
-        if(*w == NULL)
-        {
-            *w = ct;
-            se->nwaiters++;
-            elevated_priority_unlock(&se->lock);
-            return;
-        }
-    }
-
-    half = se->waiters_size * sizeof(struct task_t *);
-    
-    if((tmpw = (struct task_t **)krealloc(se->waiters, half * 2)))
-    {
-        // zero out the new memory (top half of realloc'd memory) and add
-        // the new entry
-        A_memset(&tmpw[se->waiters_size], 0, half);
-        /*
-        for(int z = se->waiters_size; z < se->waiters_size * 2; z++)
-        {
-            tmpw[z] = 0;
-        }
-        */
-
-        tmpw[se->waiters_size] = ct;
-
-        se->waiters_size *= 2;
-        se->waiters = tmpw;
-        se->nwaiters++;
-    }
-
-    elevated_priority_unlock(&se->lock);
-#endif
 }
 
 
@@ -883,52 +607,5 @@ void selwakeup(struct selinfo *sip)
     }
 
     kernel_mutex_unlock(&wq->lock);
-
-#if 0
-    struct seltab_entry_t *se;
-    struct task_t **w, **lw, *t;
-	struct task_t *ct = (struct task_t *)this_core->cur_task;
-    //volatile int runs;
-    
-    if(!sip)
-    {
-        return;
-    }
-
-    if(!(se = get_seltab_entry(sip)))
-    {
-        return;
-    }
-
-    elevated_priority_lock(&se->lock);
-    
-    if(!se->nwaiters)
-    {
-        elevated_priority_unlock(&se->lock);
-        return;
-    }
-
-    for(w = se->waiters, lw = &se->waiters[se->waiters_size]; w < lw; w++)
-    {
-        //KDEBUG("selwakeup: pid %d\n", *w ? (*w)->pid : -1);
-        
-        if(*w)
-        {
-            t = *w;
-            *w = NULL;
-            se->nwaiters--;
-
-            if(ct == t)
-            {
-                continue;
-            }
-
-            __sync_or_and_fetch(&t->properties, PROPERTY_SELECT_EVENT);
-            unblock_task_no_preempt(t);
-        }
-    }
-
-    elevated_priority_unlock(&se->lock);
-#endif
 }
 

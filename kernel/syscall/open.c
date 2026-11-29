@@ -107,6 +107,7 @@ long syscall_openat(int dirfd, char *filename, int flags, mode_t mode)
         KDEBUG("syscall_openat: 4 - i %d\n", i);
     	this_core->cur_task->ofiles->ofile[fd] = NULL;
     	f->refs = 0;
+        ftab_mark_free(f);
 		return i;
 	}
 
@@ -197,6 +198,7 @@ error:
 	release_node(node);
 	this_core->cur_task->ofiles->ofile[fd] = NULL;
 	f->refs = 0;
+    ftab_mark_free(f);
 	return res;
 }
 

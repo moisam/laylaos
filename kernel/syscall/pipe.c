@@ -65,7 +65,7 @@ long syscall_pipe2(int *fildes, int flags)
 	}
     
     // try to find 2 fds in the task's file table
-    for(i = 0, j = 0; j < 2 && i < NR_OPEN; i++)
+    for(i = 0, j = 0; j < 2 && i < NR_TASK_OPEN_FILES; i++)
     {
         if(this_core->cur_task->ofiles->ofile[i] == NULL)
         {
