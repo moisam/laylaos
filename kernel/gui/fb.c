@@ -102,6 +102,9 @@ static void vga_scroll_down(struct tty_t *tty, uint32_t width,
 static void vga_set_attribs(struct tty_t *tty, unsigned long npar,
                                                unsigned long *par);
 
+static inline void fb_update_resolved_colors(struct tty_t *tty);
+static inline uint32_t ega_to_vga(struct tty_t *tty, uint8_t color);
+
 static void vga_restore_screen(struct tty_t *tty);
 
 static inline void __tputchar8(struct tty_t *tty, uint8_t *chr, 
@@ -149,6 +152,7 @@ void fb_reset_colors(struct tty_t *tty)
     tty->saved_state.fb_fgcolor = fb_default_fgcolor;
     tty->saved_state.fb_bgcolor = fb_default_bgcolor;
     fb_reset_palette(tty);
+    fb_update_resolved_colors(tty);
 }
 
 /*
@@ -468,6 +472,12 @@ void vga_erase_display(struct tty_t *tty,
             
         case 1:
             // erase the beginning of the current line
+            if(tty->col)
+            {
+                location = fb_cur_backbuf + (tty->row * line_height);
+                blank_line(location, tty->col, tty->fb_bgcolor);
+            }
+#if 0
             if(tty->row && tty->col)
             {
                 location = (uint8_t *)(fb_cur_backbuf +
@@ -475,6 +485,7 @@ void vga_erase_display(struct tty_t *tty,
                                     (tty->col * total_char_width));
                 blank_line(location, tty->col, tty->fb_bgcolor);
             }
+#endif
 
             // erase the remaining lines
             if(tty->row == 0)
@@ -560,6 +571,151 @@ void vga_erase_line(struct tty_t *tty, unsigned long cmd)
     ega_erase_line(tty, cmd);
 }
 
+
+static inline void get_cell_colors(struct tty_t *tty,
+                                   uint32_t *fg_out, uint32_t *bg_out)
+{
+    uint16_t *egabuf = ACTIVE_BUF(tty);
+
+    if(egabuf && tty->vga_width > 0)
+    {
+        uint32_t idx = (tty->row * tty->vga_width) + tty->col;
+        uint16_t entry = egabuf[idx];
+        uint8_t color = (uint8_t)(entry >> 8);
+        uint32_t fg = ega_to_vga(tty, color & 0x0f);
+        uint32_t bg = ega_to_vga(tty, (color >> 4) & 0x0f);
+
+        uint8_t *attribbuf = ACTIVE_CELLATTRIBS(tty);
+
+        if(attribbuf)
+        {
+            uint8_t flags = attribbuf[idx];
+
+            if(flags & CELL_FLAG_BRIGHT_FG)
+            {
+                fg = brighten(fg);
+            }
+
+            if(flags & (CELL_FLAG_UNDERLINE | CELL_FLAG_BRIGHT_BG))
+            {
+                bg = brighten(bg);
+            }
+        }
+
+        *fg_out = fg;
+        *bg_out = bg;
+        return;
+    }
+
+    *fg_out = tty->fb_fgcolor;
+    *bg_out = tty->fb_bgcolor;
+}
+
+
+void invert_8(struct tty_t *tty)
+{
+    uint32_t fg_raw, bg_raw;
+
+    get_cell_colors(tty, &fg_raw, &bg_raw);
+
+    uint8_t xor_mask = to_rgb8(fg_raw) ^ to_rgb8(bg_raw);
+    uint32_t pitch = vbe_framebuffer.pitch;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint8_t *buf = fb_cur_backbuf +
+                   (tty->col * total_char_width) +
+                   (tty->row * line_height);
+
+    for(uint8_t l = 0; l < ch; l++, buf += pitch)
+    {
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] ^= xor_mask;
+        }
+    }
+}
+
+
+void invert_16(struct tty_t *tty)
+{
+    uint32_t fg_raw, bg_raw;
+
+    get_cell_colors(tty, &fg_raw, &bg_raw);
+
+    uint16_t xor_mask = to_rgb16(fg_raw) ^ to_rgb16(bg_raw);
+    uint32_t stride = line_words;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint16_t *buf = (uint16_t *)(fb_cur_backbuf +
+                                 (tty->col * total_char_width) +
+                                 (tty->row * line_height));
+
+    for(uint8_t l = 0; l < ch; l++, buf += stride)
+    {
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] ^= xor_mask;
+        }
+    }
+}
+
+
+void invert_24(struct tty_t *tty)
+{
+    uint32_t fg_raw, bg_raw;
+
+    get_cell_colors(tty, &fg_raw, &bg_raw);
+
+    uint32_t xor_mask = to_rgb24(fg_raw) ^ to_rgb24(bg_raw);
+    uint8_t x0 = xor_mask & 0xff;
+    uint8_t x1 = (xor_mask >> 8) & 0xff;
+    uint8_t x2 = (xor_mask >> 16) & 0xff;
+
+    uint32_t pitch = vbe_framebuffer.pitch;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint8_t *buf = fb_cur_backbuf +
+                   (tty->col * total_char_width) +
+                   (tty->row * line_height);
+
+    for(uint8_t l = 0; l < ch; l++, buf += pitch)
+    {
+        uint8_t *p = buf;
+
+        for(uint8_t x = 0; x < cw; x++, p += 3)
+        {
+            p[0] ^= x0;
+            p[1] ^= x1;
+            p[2] ^= x2;
+        }
+    }
+}
+
+
+void invert_32(struct tty_t *tty)
+{
+    uint32_t fg_raw, bg_raw;
+
+    get_cell_colors(tty, &fg_raw, &bg_raw);
+
+    uint32_t xor_mask = to_rgb32(fg_raw) ^ to_rgb32(bg_raw);
+    uint32_t stride = line_words;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint32_t *buf = (uint32_t *)(fb_cur_backbuf +
+                                 (tty->col * total_char_width) +
+                                 (tty->row * line_height));
+
+    for(uint8_t l = 0; l < ch; l++, buf += stride)
+    {
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] ^= xor_mask;
+        }
+    }
+}
+
+#if 0
 
 void invert_8(struct tty_t *tty)
 {
@@ -818,6 +974,8 @@ void invert_32(struct tty_t *tty)
     }
 }
 
+#endif
+
 
 static inline void do_hide_cur(struct tty_t *tty,
                                void (*func)(struct tty_t *))
@@ -983,6 +1141,32 @@ void vga_scroll_down(struct tty_t *tty, uint32_t width, uint32_t height)
         return;
     }
 
+    if(height > tty->row + 1)
+    {
+        uint32_t lh = line_height;
+        uint8_t *src = fb_cur_backbuf + (tty->row * lh);
+        uint8_t *dest = src + lh;
+        size_t bytes = (height - 1 - tty->row) * lh;
+
+        A_memmove(dest, src, bytes);
+    }
+    
+    // reset last line to spaces
+    blank_line(fb_cur_backbuf + (tty->row * line_height), width, tty->fb_bgcolor);
+
+    ega_scroll_down(tty, width, height);
+}
+
+#if 0
+void vga_scroll_down(struct tty_t *tty, uint32_t width, uint32_t height)
+{
+    // don't update the backbuffer if this is not the foreground tty
+    if(!(tty->flags & TTY_FLAG_ACTIVE))
+    {
+        ega_scroll_down(tty, width, height);
+        return;
+    }
+
     uint8_t *dest = (uint8_t *)(fb_cur_backbuf +
                                 ((height - 1) * line_height));
     uint8_t *src = (uint8_t *)(dest - line_height);
@@ -1000,6 +1184,7 @@ void vga_scroll_down(struct tty_t *tty, uint32_t width, uint32_t height)
 
     ega_scroll_down(tty, width, height);
 }
+#endif
 
 
 static inline void vga_copy_char(struct tty_t *tty, unsigned dest_col, 
@@ -1025,6 +1210,51 @@ static inline void vga_copy_char(struct tty_t *tty, unsigned dest_col,
 /*
  * Delete count chars from the cursor's position.
  */
+void vga_delete_chars(struct tty_t *tty, unsigned long count)
+{
+    uint32_t width = tty->window.ws_col;
+
+    if(tty->col + count >= width)
+    {
+        count = width - tty->col - 1;
+    }
+
+    if(count == 0 || tty->col >= width - 1)
+    {
+        return;
+    }
+    
+    ega_delete_chars(tty, count);
+
+    // don't update the backbuffer if this is not the foreground tty
+    if(!(tty->flags & TTY_FLAG_ACTIVE))
+    {
+        return;
+    }
+
+    uint32_t char_w_bytes = total_char_width;
+    uint32_t pitch = vbe_framebuffer.pitch;
+    uint8_t ch = char_height;
+    uint32_t cols_to_move = width - (tty->col + count);
+    size_t span_bytes = cols_to_move * char_w_bytes;
+
+    uint8_t *row_base = fb_cur_backbuf + (tty->row * line_height);
+    uint8_t *dbuf = row_base + (tty->col * char_w_bytes);
+    uint8_t *sbuf = row_base + ((tty->col + count) * char_w_bytes);
+
+    for(uint8_t j = 0; j < ch; j++)
+    {
+        A_memcpy(dbuf, sbuf, span_bytes);
+        dbuf += pitch;
+        sbuf += pitch;
+    }
+
+    // erase the vacated characters at the end of the current line
+    uint8_t *location = row_base + ((width - count) * char_w_bytes);
+    blank_line(location, count, tty->fb_bgcolor);
+}
+
+#if 0
 void vga_delete_chars(struct tty_t *tty, unsigned long count)
 {
     uint32_t width = tty->window.ws_col;
@@ -1068,11 +1298,56 @@ void vga_delete_chars(struct tty_t *tty, unsigned long count)
                                     (dest_col * total_char_width));
     blank_line(location, width - dest_col, tty->fb_bgcolor);
 }
+#endif
 
 
 /*
  * Insert count blank chars at the cursor's position.
  */
+void vga_insert_chars(struct tty_t *tty, unsigned long count)
+{
+    uint32_t width = tty->window.ws_col;
+
+    if(tty->col + count >= width)
+    {
+        count = width - tty->col - 1;
+    }
+
+    if(count == 0 || tty->col >= width - 1)
+    {
+        return;
+    }
+    
+    ega_insert_chars(tty, count);
+
+    // don't update the backbuffer if this is not the foreground tty
+    if(!(tty->flags & TTY_FLAG_ACTIVE))
+    {
+        return;
+    }
+
+    uint32_t char_w_bytes = total_char_width;
+    uint32_t pitch = vbe_framebuffer.pitch;
+    uint8_t ch = char_height;
+    uint32_t cols_to_move = width - tty->col - count;
+    size_t span_bytes = cols_to_move * char_w_bytes;
+
+    uint8_t *row_base = fb_cur_backbuf + (tty->row * line_height);
+    uint8_t *sbuf = row_base + (tty->col * char_w_bytes);
+    uint8_t *dbuf = row_base + ((tty->col + count) * char_w_bytes);
+
+    for(uint8_t j = 0; j < ch; j++)
+    {
+        A_memmove(dbuf, sbuf, span_bytes);
+        dbuf += pitch;
+        sbuf += pitch;
+    }
+
+    // erase the newly opened gap at the cursor
+    blank_line(sbuf - (ch * pitch), count, tty->fb_bgcolor);
+}
+
+#if 0
 void vga_insert_chars(struct tty_t *tty, unsigned long count)
 {
     uint32_t width = tty->window.ws_col;
@@ -1115,6 +1390,61 @@ void vga_insert_chars(struct tty_t *tty, unsigned long count)
                                     (tty->row * line_height) +
                                     (tty->col * total_char_width));
     blank_line(location, count, tty->fb_bgcolor);
+}
+#endif
+
+
+static inline uint32_t fb_to_vbe_color(uint32_t c)
+{
+    switch(vbe_framebuffer.pixel_width)
+    {
+        case 1:
+            return to_rgb8(c);
+            break;
+
+        case 2:
+            return to_rgb16(c);
+            break;
+
+        case 3:
+            return to_rgb24(c);
+            break;
+
+        default:
+            return to_rgb32(c);
+            break;
+    }
+}
+
+
+static inline void fb_update_resolved_colors(struct tty_t *tty)
+{
+    uint32_t fg, bg;
+
+    if(tty->flags & TTY_FLAG_REVERSE_VIDEO)
+    {
+        fg = tty->fb_bgcolor;
+        bg = tty->fb_fgcolor;
+    }
+    else
+    {
+        fg = tty->fb_fgcolor;
+        bg = tty->fb_bgcolor;
+    }
+
+    if(tty->attribs & ATTRIB_BRIGHT_FG)
+    {
+        fg = brighten(fg);
+    }
+
+    if((tty->attribs & ATTRIB_UNDERLINE) ||
+       (tty->attribs & ATTRIB_BRIGHT_BG))
+    {
+        bg = brighten(bg);
+    }
+
+    tty->fb_resolved_fg = fb_to_vbe_color(fg);
+    tty->fb_resolved_bg = fb_to_vbe_color(bg);
 }
 
 
@@ -1231,12 +1561,33 @@ void vga_set_attribs(struct tty_t *tty, unsigned long npar,
     }
     
     ega_set_attribs(tty, npar, par);
+    fb_update_resolved_colors(tty);
 }
 
 
 static inline void __tputchar8(struct tty_t *tty, uint8_t *chr, 
                                uint32_t fg, uint32_t bg)
 {
+    uint8_t fgcol = (uint8_t)fg;
+    uint8_t bgcol = (uint8_t)bg;
+    uint32_t pitch = vbe_framebuffer.pitch;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint8_t *buf = fb_cur_backbuf +
+                   (tty->col * total_char_width) +
+                   (tty->row * line_height);
+
+    for(uint8_t l = 0; l < ch; l++, buf += pitch)
+    {
+        uint8_t mask = chr[l];
+
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] = (mask & (0x80 >> x)) ? fgcol : bgcol;
+        }
+    }
+
+#if 0
     uint8_t fgcol = to_rgb8(fg);
     uint8_t bgcol = to_rgb8(bg);
     int l, i;
@@ -1256,12 +1607,71 @@ static inline void __tputchar8(struct tty_t *tty, uint8_t *chr,
 
         buf += vbe_framebuffer.pitch;
     }
+#endif
 }
 
 
 static inline void __tputchar16(struct tty_t *tty, uint8_t *chr, 
                                 uint32_t fg, uint32_t bg)
 {
+    uint16_t fgcol = (uint16_t)fg;
+    uint16_t bgcol = (uint16_t)bg;
+    uint32_t stride = line_words;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint16_t *buf = (uint16_t *)(fb_cur_backbuf +
+                                 (tty->col * total_char_width) +
+                                 (tty->row * line_height));
+
+    if(cw == 8)
+    {
+        uint64_t fg64 = ((uint64_t)fgcol << 48) | ((uint64_t)fgcol << 32) |
+                        ((uint64_t)fgcol << 16) | fgcol;
+        uint64_t bg64 = ((uint64_t)bgcol << 48) | ((uint64_t)bgcol << 32) |
+                        ((uint64_t)bgcol << 16) | bgcol;
+
+        for(uint8_t l = 0; l < ch; l++, buf += stride)
+        {
+            uint8_t mask = chr[l];
+            uint64_t *p64 = (uint64_t *)buf;
+
+            if(mask == 0x00)
+            {
+                p64[0] = bg64;
+                p64[1] = bg64;
+            }
+            else if(mask == 0xFF)
+            {
+                p64[0] = fg64;
+                p64[1] = fg64;
+            }
+            else
+            {
+                buf[0] = (mask & 0x80) ? fgcol : bgcol;
+                buf[1] = (mask & 0x40) ? fgcol : bgcol;
+                buf[2] = (mask & 0x20) ? fgcol : bgcol;
+                buf[3] = (mask & 0x10) ? fgcol : bgcol;
+                buf[4] = (mask & 0x08) ? fgcol : bgcol;
+                buf[5] = (mask & 0x04) ? fgcol : bgcol;
+                buf[6] = (mask & 0x02) ? fgcol : bgcol;
+                buf[7] = (mask & 0x01) ? fgcol : bgcol;
+            }
+        }
+
+        return;
+    }
+
+    for(uint8_t l = 0; l < ch; l++, buf += stride)
+    {
+        uint8_t mask = chr[l];
+
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] = (mask & (0x80 >> x)) ? fgcol : bgcol;
+        }
+    }
+
+#if 0
     uint16_t fgcol = to_rgb16(fg);
     uint16_t bgcol = to_rgb16(bg);
     int l, i;
@@ -1281,6 +1691,7 @@ static inline void __tputchar16(struct tty_t *tty, uint8_t *chr,
 
         buf += line_words;
     }
+#endif
 }
 
 
@@ -1292,9 +1703,11 @@ static inline void __tputchar24(struct tty_t *tty, uint8_t *chr,
                      (tty->row * line_height);
     uint8_t *buf = (uint8_t *)(fb_cur_backbuf + where);
     uint8_t *buf2;
-    
+
+#if 0
     fg = to_rgb24(fg);
     bg = to_rgb24(bg);
+#endif
 
     for(l = 0; l < char_height; l++)
     {
@@ -1326,6 +1739,64 @@ static inline void __tputchar24(struct tty_t *tty, uint8_t *chr,
 static inline void __tputchar32(struct tty_t *tty, uint8_t *chr, 
                                 uint32_t fg, uint32_t bg)
 {
+    uint32_t stride = line_words;
+    uint8_t ch = char_height;
+    uint8_t cw = char_width;
+    uint32_t *buf = (uint32_t *)(fb_cur_backbuf +
+                                 (tty->col * total_char_width) +
+                                 (tty->row * line_height));
+
+    if(cw == 8)
+    {
+        uint64_t fg64 = ((uint64_t)fg << 32) | fg;
+        uint64_t bg64 = ((uint64_t)bg << 32) | bg;
+
+        for(uint8_t l = 0; l < ch; l++, buf += stride)
+        {
+            uint8_t mask = chr[l];
+            uint64_t *p64 = (uint64_t *)buf;
+
+            if(mask == 0x00)
+            {
+                p64[0] = bg64;
+                p64[1] = bg64;
+                p64[2] = bg64;
+                p64[3] = bg64;
+            }
+            else if(mask == 0xFF)
+            {
+                p64[0] = fg64;
+                p64[1] = fg64;
+                p64[2] = fg64;
+                p64[3] = fg64;
+            }
+            else
+            {
+                buf[0] = (mask & 0x80) ? fg : bg;
+                buf[1] = (mask & 0x40) ? fg : bg;
+                buf[2] = (mask & 0x20) ? fg : bg;
+                buf[3] = (mask & 0x10) ? fg : bg;
+                buf[4] = (mask & 0x08) ? fg : bg;
+                buf[5] = (mask & 0x04) ? fg : bg;
+                buf[6] = (mask & 0x02) ? fg : bg;
+                buf[7] = (mask & 0x01) ? fg : bg;
+            }
+        }
+
+        return;
+    }
+
+    for(uint8_t l = 0; l < ch; l++, buf += stride)
+    {
+        uint8_t mask = chr[l];
+
+        for(uint8_t x = 0; x < cw; x++)
+        {
+            buf[x] = (mask & (0x80 >> x)) ? fg : bg;
+        }
+    }
+
+#if 0
     int l, i;
     unsigned where = (tty->col * total_char_width) +
                      (tty->row * line_height);
@@ -1346,6 +1817,7 @@ static inline void __tputchar32(struct tty_t *tty, uint8_t *chr,
 
         buf += line_words;
     }
+#endif
 }
 
 
@@ -1382,12 +1854,11 @@ static void vga_tputchar(struct tty_t *tty, char c)
 
     // See the long comment at the beginning of ega_tputchar() in the 
     // kernel/console.c source file for details.
-    uint8_t flags = ((tty->attribs & ATTRIB_BOLD) ? CELL_FLAG_BOLD : 0) |
-                     charset_to_flag(tty, c);
+    uint8_t flags = (tty->attribs & 0xf) | charset_to_flag(tty, c);
+    //uint8_t flags = ((tty->attribs & ATTRIB_BOLD) ? CELL_FLAG_BOLD : 0) |
+    //                 charset_to_flag(tty, c);
 
     uint8_t *font_data;
-    //uint8_t *font_data = (tty->attribs & ATTRIB_BOLD) ?
-    //                    mono_bold_font_array : mono_font_array;
 
     if(c & 0x80)
     {
@@ -1398,6 +1869,9 @@ static void vga_tputchar(struct tty_t *tty, char c)
         font_data = (tty->attribs & ATTRIB_BOLD) ? tty->glbold : tty->gl;
     }
 
+    fg = tty->fb_resolved_fg;
+    bg = tty->fb_resolved_bg;
+#if 0
     if(tty->flags & TTY_FLAG_REVERSE_VIDEO)
     {
         fg = tty->fb_bgcolor;
@@ -1420,6 +1894,7 @@ static void vga_tputchar(struct tty_t *tty, char c)
     {
         bg = brighten(bg);
     }
+#endif
 
     // line feed, vertical tab, and form feed
     if(c == LF || c == VT || c == FF)
@@ -1529,6 +2004,8 @@ static void force_screen_refresh(void)
 
 void vga_restore_screen(struct tty_t *tty)
 {
+    fb_update_resolved_colors(tty);
+
     if(!(tty->flags & TTY_FLAG_NO_TEXT))
     {
         fb_cur_backbuf = fb_backbuf_text;
@@ -1576,8 +2053,8 @@ void vga_restore_screen(struct tty_t *tty)
                 }
 
                 __tputchar(tty, &font_data[(c & 0x7f) * char_height],
-                              ega_to_vga(tty, color & 0xf), 
-                              ega_to_vga(tty, (color >> 4) & 0xf));
+                              fb_to_vbe_color(ega_to_vga(tty, color & 0xf)),
+                              fb_to_vbe_color(ega_to_vga(tty, (color >> 4) & 0xf)));
             }
             
             egabuf += tty->vga_width;
