@@ -1,0 +1,106 @@
+diff -rub ./netsurf/content/handlers/javascript/duktape/Makefile ./netsurf/content/handlers/javascript/duktape/Makefile
+--- ./netsurf/content/handlers/javascript/duktape/Makefile	2026-10-03 23:10:39.627643848 +0100
++++ ./netsurf/content/handlers/javascript/duktape/Makefile	2026-10-03 22:03:29.721932681 +0100
+@@ -4,6 +4,11 @@
+ # Included by javascript/Makefile
+ #
+ 
++# use native nsgenbind, but allow user to override
++ifeq ($$(NSGENBIND),)
++  NSGENBIND := nsgenbind
++endif
++
+ content/handlers/javascript/duktape/dukky.c: \
+ 	$(OBJROOT)/duktape/binding.h \
+ 	$(OBJROOT)/duktape/generics.js.inc \
+@@ -31,7 +36,7 @@
+ $(OBJROOT)/duktape/binding.h $(OBJROOT)/duktape/Makefile: content/handlers/javascript/duktape/netsurf.bnd $(BINDINGS)
+ 	$(Q)$(MKDIR) -p $(OBJROOT)/duktape
+ 	$(VQ)echo " GENBIND: $<"
+-	$(Q)nsgenbind $(GBFLAGS) -I content/handlers/javascript/WebIDL $< $(OBJROOT)/duktape
++	$(Q)$(NSGENBIND) $(GBFLAGS) -I content/handlers/javascript/WebIDL $< $(OBJROOT)/duktape
+ 
+ # create unimplemented report for doxygen
+ docs/UnimplementedJavascript.md: content/handlers/javascript/duktape/netsurf.bnd $(BINDINGS)
+@@ -44,7 +49,7 @@
+ 	$(VQ)echo "Type | Unimplemented binding" >> $@
+ 	$(VQ)echo "---- | ---------------------" >> $@
+ 	$(VQ)echo " GENBIND: $<"
+-	$(Q)nsgenbind $(GBFLAGS) -Wunimplemented -I content/handlers/javascript/WebIDL $< $(OBJROOT)/duktape 2>&1 >/dev/null | awk 'BEGIN{count=0} /.*Unimplemented.*/{count++; out=$$4" |"; for(i=5;i<=NF;i++){out=out" "$$i}; print out} END{print "\n",count,"unimplemented bindings"}' >> $@
++	$(Q)$(NSGENBIND) $(GBFLAGS) -Wunimplemented -I content/handlers/javascript/WebIDL $< $(OBJROOT)/duktape 2>&1 >/dev/null | awk 'BEGIN{count=0} /.*Unimplemented.*/{count++; out=$$4" |"; for(i=5;i<=NF;i++){out=out" "$$i}; print out} END{print "\n",count,"unimplemented bindings"}' >> $@
+ 	$(VQ)echo "" >> $@
+ 
+ ifeq ($(filter $(MAKECMDGOALS),clean test coverage),)
+diff -rub ./netsurf/frontends/Makefile.hts ./netsurf/frontends/Makefile.hts
+--- ./netsurf/frontends/Makefile.hts	2026-10-03 23:10:39.651644191 +0100
++++ ./netsurf/frontends/Makefile.hts	2026-10-03 15:03:45.535727878 +0100
+@@ -107,6 +107,9 @@
+           ifeq ($(TARGET),haiku)
+             override TARGET := beos
+             SUBTARGET=
++          else ifeq ($(TARGET),laylaos)
++            override TARGET := qt
++            SUBTARGET=
+           endif
+         endif
+       endif
+diff -rub ./netsurf/frontends/qt/actions.cpp ./netsurf/frontends/qt/actions.cpp
+--- ./netsurf/frontends/qt/actions.cpp	2026-10-03 23:10:39.679644592 +0100
++++ ./netsurf/frontends/qt/actions.cpp	2026-10-03 23:09:10.042380287 +0100
+@@ -66,7 +66,7 @@
+ 				    parent)),
+ 	m_global_history(new QAction(messages_get("HistGlobalNS"), parent)),
+ 	m_cookies(new QAction(messages_get("ShowCookiesNS"), parent)),
+-	m_page_info(new QAction(QIcon(":/icons/page-info-internal.svg"),
++	m_page_info(new QAction(QIcon(":/icons/page-info-internal.png"),
+ 				messages_get("PageInfo"),
+ 				parent)),
+ 	m_page_scale(new QAction(messages_get("PageScale"), parent)),
+diff -rub ./netsurf/frontends/qt/Makefile.tools ./netsurf/frontends/qt/Makefile.tools
+--- ./netsurf/frontends/qt/Makefile.tools	2026-10-03 23:10:39.679644592 +0100
++++ ./netsurf/frontends/qt/Makefile.tools	2026-10-03 16:32:44.733801824 +0100
+@@ -3,8 +3,10 @@
+ ## tool setup for the qt target
+ ##
+ 
+-# use native package config
+-PKG_CONFIG := pkg-config
++# use native package config, but allow user to override
++ifeq ($$(PKG_CONFIG),)
++  PKG_CONFIG := pkg-config
++endif
+ 
+ ifeq ($(HOST),openbsd)
+ # Meta object compiler
+diff -rub ./netsurf/test/Makefile ./netsurf/test/Makefile
+--- ./netsurf/test/Makefile	2026-10-03 23:10:39.699644879 +0100
++++ ./netsurf/test/Makefile	2026-10-03 15:31:22.175081463 +0100
+@@ -1,6 +1,11 @@
+ #
+ # NetSurf unit tests
+ 
++# use native package config, but allow user to override
++ifeq ($$(PKG_CONFIG),)
++  PKG_CONFIG := pkg-config
++endif
++
+ TESTS := \
+ 	nsurl \
+ 	urldbtest \
+@@ -151,14 +156,14 @@
+ 	-DTESTROOT=\"$(TESTROOT)\" \
+ 	-DWITH_UTF8PROC \
+ 	$(SAN_FLAGS) \
+-	$(shell pkg-config --cflags libcurl libparserutils libwapcaplet libdom libnsutils libutf8proc) \
++	$(shell $(PKG_CONFIG) --cflags libcurl libparserutils libwapcaplet libdom libnsutils libutf8proc) \
+ 	$(LIB_CFLAGS)
+ TESTCFLAGS := $(BASE_TESTCFLAGS) \
+ 	$(COV_CFLAGS) \
+ 	$(COV_CPPFLAGS)
+ 
+ TESTLDFLAGS := -L$(TESTROOT) \
+-	$(shell pkg-config --libs libcurl libparserutils libwapcaplet libdom libnsutils libutf8proc) -lz \
++	$(shell $(PKG_CONFIG) --libs libcurl libparserutils libwapcaplet libdom libnsutils libutf8proc) -lz \
+ 	$(SAN_FLAGS) \
+ 	$(LIB_LDFLAGS)\
+ 	$(COV_LDFLAGS)
