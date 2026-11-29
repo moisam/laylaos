@@ -340,7 +340,7 @@ long syscall_mmap(struct syscall_args *__args)
     
     // check fd and file offset are valid for file mapping
     if(!anon && 
-       (fd < 0 || fd >= NR_OPEN || offset < 0 || !PAGE_ALIGNED(offset)))
+       (fd < 0 || fd >= NR_TASK_OPEN_FILES || offset < 0 || !PAGE_ALIGNED(offset)))
     {
         return -EINVAL;
     }

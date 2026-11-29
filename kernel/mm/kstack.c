@@ -54,6 +54,14 @@ int get_kstack(volatile struct task_t *task)
 {
     physical_addr phys = 0;
 
+    if(!(phys = (physical_addr)pmmngr_alloc_blocks(2)))
+    {
+        return -1;
+    }
+
+    task->kstack_virt = PHYS_TO_HIMEM(phys) + (PAGE_SIZE * 2);
+    task->kstack_phys = phys + (PAGE_SIZE * 2);
+    /*
     if(!(phys = (physical_addr)pmmngr_alloc_block()))
     {
         return -1;
@@ -61,6 +69,7 @@ int get_kstack(volatile struct task_t *task)
 
     task->kstack_virt = PHYS_TO_HIMEM(phys) + PAGE_SIZE;
     task->kstack_phys = phys + PAGE_SIZE;
+    */
 
     kstack_count++;
 
@@ -79,7 +88,8 @@ int get_kstack(volatile struct task_t *task)
  */
 void free_kstack(volatile struct task_t *task)
 {
-    pmmngr_free_block((void *)(task->kstack_phys - PAGE_SIZE));
+    //pmmngr_free_block((void *)(task->kstack_phys - PAGE_SIZE));
+    pmmngr_free_blocks((void *)(task->kstack_phys - (PAGE_SIZE * 2)), 2);
 
     task->kstack_virt = 0;
     task->kstack_phys = 0;

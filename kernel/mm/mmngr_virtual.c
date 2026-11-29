@@ -350,8 +350,10 @@ virtual_addr mmio_map(physical_addr pstart, physical_addr pend)
     for(i = 0; i < sz; i += PAGE_SIZE)
     {
         vmmngr_map_page(aligned_pstart + i, last_mmio_addr + i, flags);
-        //vmmngr_flush_tlb_entry(last_mmio_addr + i);
+        vmmngr_flush_tlb_entry(last_mmio_addr + i);
     }
+
+    __asm__ __volatile__("mfence" ::: "memory");
 
     last_mmio_addr += sz;
     kernel_mutex_unlock(&mmio_mutex);
