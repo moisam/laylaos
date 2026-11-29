@@ -20,7 +20,8 @@ CPPFLAGS?=
 PROGS=dispman getty chvt \
       cal more reboot ps umount free \
       daemon init losetup getopt \
-      gui-open
+      gui-open \
+      wlan-ctrl ifconfig
 
 # these should be installed from coreutils:
 # echo cat ls
@@ -36,7 +37,6 @@ GUI_DIR:=desktop
 GUISERVER_DIR:=$(GUI_DIR)/server
 GUICLIENT_DIR:=$(GUI_DIR)/client
 GUICOMMON_DIR:=$(GUI_DIR)/common
-GUIWIDGET_DIR:=$(GUI_DIR)/widgets
 
 GUISERVER_SRCS:=$(GUISERVER_DIR)/cursor.c \
                 $(GUISERVER_DIR)/cursor-x11.c \
@@ -198,11 +198,11 @@ install-libs:
 	mkdir -p "$(LIBRARYDIR)/"
 	cp $(LIBGUI) $(LIBGUISO) "$(LIBRARYDIR)/"
 
-lspci: pcilib.o lspci.o
+lspci: lspci.o pcilib.o
 	echo "    Linking   " $@
 	$(CC) -o $@ lspci.o pcilib.o $(CFLAGS) $(CPPFLAGS)
 
-lsusb: lsusb-lib.o lsusb.o
+lsusb: lsusb.o lsusb-lib.o
 	echo "    Linking   " $@
 	$(CC) -o $@ lsusb.o lsusb-lib.o $(CFLAGS) $(CPPFLAGS) -lusb-1.0
 
@@ -213,6 +213,10 @@ strace: strace-arg-print.o strace-eoptions.o strace.o
 mount: mount.o mount-fstype.o
 	echo "    Linking   " $@
 	$(CC) -o $@ mount.o mount-fstype.o $(CFLAGS) $(CPPFLAGS)
+
+wlan-ctrl: wlan-ctrl-crypto.o wlan-ctrl-server.o wlan-ctrl.o
+	echo "    Linking   " $@
+	$(CC) -o $@ wlan-ctrl-crypto.o wlan-ctrl-server.o wlan-ctrl.o $(CFLAGS) $(CPPFLAGS)
 
 $(LIBGUI): $(LIBGUI_OBJS)
 	echo "    Creating static lib " $@
