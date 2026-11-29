@@ -29,7 +29,7 @@
 #define __FRAMEBUFFER_H__
 
 /*
- * Framebuffer deivce ioctl() commands.
+ * Framebuffer device ioctl() commands.
  */
 #define FB_SWITCH_TTY           0x01    /**< ioctl() command to switch tty */
 #define FB_GET_VBE_BUF          0x02    /**< ioctl() command to get VBE 
